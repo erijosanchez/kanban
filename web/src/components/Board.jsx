@@ -8,14 +8,66 @@ import {
 } from '../lib/board-state.js';
 import { cardTiming } from '../../../shared/sla.js';
 import { me, toast, navigate, openCardRequest } from '../store.js';
-import { Icon, Avatar, Priority, Link, FormError } from './ui.jsx';
+import { Icon, Avatar, Priority, Link, FormError, Overlay } from './ui.jsx';
 import { CardDrawer } from './CardDrawer.jsx';
 import { SettingsDrawer } from './Settings.jsx';
 
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const num = (n) => String(n).replace('.', ',');
 
-function CardItem({ card, state, column, people, draggedBy, canEdit, onOpen, today }) {
+const FILTER_KEY = (boardId) => `pista-filtros-${boardId}`;
+const EMPTY_FILTER = { typeIds: [], mine: false, text: '', late: false, assigneeId: null, labelId: null };
+function readFilter(boardId) {
+  try { return { ...EMPTY_FILTER, ...JSON.parse(localStorage.getItem(FILTER_KEY(boardId)) || '{}'), text: '' }; } catch { return EMPTY_FILTER; }
+}
+function saveFilter(boardId, f) {
+  try { localStorage.setItem(FILTER_KEY(boardId), JSON.stringify({ ...f, text: '' })); } catch { /* storage blocked */ }
+}
+
+const SHORTCUTS = [
+  ['N', 'Nueva tarjeta'], ['/', 'Buscar'], ['?', 'Ver estos atajos'],
+  ['↑ ↓ ← →', 'Moverse entre tarjetas'], ['Enter', 'Abrir la tarjeta'],
+  ['Shift + ← →', 'Mover la tarjeta a la columna anterior o siguiente'], ['Shift + ↑ ↓', 'Subir o bajar la tarjeta en su columna'],
+  ['Esc', 'Cerrar paneles'],
+];
+
+function ShortcutsDialog({ onClose }) {
+  return (
+    <Overlay onClose={onClose} center label="Atajos de teclado">
+      <div class="dialog" data-testid="shortcuts">
+        <h2>Atajos de teclado</h2>
+        <dl class="shortcuts">{SHORTCUTS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
+        <div class="actions"><button class="btn" onClick={onClose}>Cerrar</button></div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Bottom sheet to move a card without dragging (phones, or anyone who prefers it). */
+function MoveSheet({ card, state, onMove, onClose }) {
+  return (
+    <Overlay onClose={onClose} label={`Mover ${card.code}`}>
+      <div class="sheet" data-testid="move-sheet">
+        <div class="grab" />
+        <h2>Mover {card.code}</h2>
+        {state.columns.map((c) => {
+          const count = cardsInColumn(state, c.id).length;
+          const current = c.id === card.columnId;
+          const full = c.wipMode === 'block' && c.wipLimit && count >= c.wipLimit && !current;
+          return (
+            <button key={c.id} class={`opt ${current ? 'cur' : ''}`} disabled={current || full} onClick={() => onMove(c.id)}>
+              {c.name}{current ? ' (actual)' : ''}{full ? ' · llena' : ''}
+              <span>{c.wipLimit ? `${count} / ${c.wipLimit}` : count}</span>
+            </button>
+          );
+        })}
+        <button class="btn" onClick={onClose}>Cancelar</button>
+      </div>
+    </Overlay>
+  );
+}
+
+function CardItem({ card, state, column, people, draggedBy, canEdit, onOpen, onMoveMenu, today }) {
   const type = state.types.find((t) => t.id === card.typeId);
   const labels = card.labelIds.map((id) => state.labels.find((l) => l.id === id)).filter(Boolean);
   const due = dueStatus(card.dueDate, today);
@@ -61,6 +113,10 @@ function CardItem({ card, state, column, people, draggedBy, canEdit, onOpen, tod
           <Icon name="arrow" />
           <Avatar user={assignee} size="sm" title={assignee ? `Responsable: ${assignee.name}` : 'Sin responsable'} />
         </span>
+        {canEdit && (
+          <button class="move-btn" aria-label={`Mover ${card.code}`} data-testid="move-btn"
+            onClick={(e) => { e.stopPropagation(); onMoveMenu(card.id); }}><Icon name="arrow" /></button>
+        )}
       </div>
     </div>
   );
@@ -131,8 +187,14 @@ export function Board({ id }) {
   const [openCard, setOpenCard] = useState(null); // {id} | {newInColumn}
   const [detailTick, setDetailTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [filter, setFilter] = useState({ typeIds: [], mine: false, text: '', late: false });
+  const [filter, setFilterState] = useState(() => readFilter(boardId));
+  const setFilter = (fn) => setFilterState((f) => { const next = typeof fn === 'function' ? fn(f) : fn; saveFilter(boardId, next); return next; });
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [moveCardId, setMoveCardId] = useState(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [activeCol, setActiveCol] = useState(0);
+  const columnsRef = useRef();
+  const focusAfter = useRef(null);
   const [today, setToday] = useState(localToday());
   const stateRef = useRef(null);
   stateRef.current = state;
@@ -260,19 +322,21 @@ export function Board({ id }) {
     else toast('Esa tarjeta ya no existe.', { kind: 'warn' });
   }, [req, state != null]);
 
-  // Keyboard: N = new card, / = search.
+  // Keyboard: N new card, / search, ? help; on a focused card: arrows move focus,
+  // Shift+arrows move the card (between columns or within one).
+  const keyRef = useRef(null);
   useEffect(() => {
-    const onKey = (e) => {
-      if (e.target.closest('input, textarea, select, [role=dialog]') || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === '/') { e.preventDefault(); setFiltersOpen(true); setTimeout(() => searchRef.current?.focus(), 0); }
-      if ((e.key === 'n' || e.key === 'N') && stateRef.current && stateRef.current.myRole !== 'viewer') {
-        e.preventDefault();
-        setOpenCard({ newInColumn: stateRef.current.columns[0]?.id });
-      }
-    };
+    const onKey = (e) => keyRef.current?.(e);
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+
+  // Keep keyboard focus on a card after it moved and re-rendered.
+  useLayoutEffect(() => {
+    if (!focusAfter.current) return;
+    document.querySelector(`[data-card-id="${focusAfter.current}"]`)?.focus();
+    focusAfter.current = null;
+  });
 
   const people = useMemo(() => new Map((state?.people ?? []).map((p) => [p.id, p])), [state?.people]);
   const columnsById = useMemo(() => new Map((state?.columns ?? []).map((c) => [c.id, c])), [state?.columns]);
@@ -297,13 +361,16 @@ export function Board({ id }) {
   const predicate = filter.late
     ? (c) => timingOf(c).status === 'late' && (!basic || basic(c))
     : basic;
-  const activeFilters = filter.typeIds.length + (filter.mine ? 1 : 0) + (filter.text.trim() ? 1 : 0) + (filter.late ? 1 : 0);
+  const activeFilters = filter.typeIds.length + (filter.mine ? 1 : 0) + (filter.text.trim() ? 1 : 0) + (filter.late ? 1 : 0)
+    + (filter.assigneeId !== null ? 1 : 0) + (filter.labelId !== null ? 1 : 0);
 
-  const onDrop = async (cardId, columnId, prevId) => {
+  const onDrop = (cardId, columnId, prevId) => moveTo(cardId, columnId, dropIndex(stateRef.current, cardId, columnId, prevId));
+
+  /** Moves a card from the keyboard or the move sheet (optimistic, like a drop). */
+  const moveTo = async (cardId, columnId, index) => {
     const cur = stateRef.current;
-    const index = dropIndex(cur, cardId, columnId, prevId);
-    const before = cur.cards.find((c) => c.id === cardId);
     const column = cur.columns.find((c) => c.id === columnId);
+    const before = cur.cards.find((c) => c.id === cardId);
     const optimistic = moveCardLocal(cur, cardId, columnId, index);
     setState(optimistic);
     if (before.columnId !== columnId && column.wipLimit && column.wipMode === 'warn') {
@@ -317,6 +384,76 @@ export function Board({ id }) {
       toast(e.message, { kind: 'error', ms: 6000 });
       await load();
     }
+  };
+
+  const visibleIn = (columnId) => {
+    const all = cardsInColumn(state, columnId);
+    return predicate ? all.filter(predicate) : all;
+  };
+
+  keyRef.current = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const cardEl = e.target.closest?.('.card');
+    if (!cardEl && e.target.closest('input, textarea, select, [role=dialog], button, a')) return;
+    if (e.target.closest('[role=dialog]')) return;
+    if (!cardEl) {
+      if (e.key === '/') { e.preventDefault(); setFiltersOpen(true); setTimeout(() => searchRef.current?.focus(), 0); }
+      if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
+      if ((e.key === 'n' || e.key === 'N') && canEdit) { e.preventDefault(); setOpenCard({ newInColumn: state.columns[0]?.id }); }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        const first = document.querySelector('.col-list .card');
+        if (first) { e.preventDefault(); first.focus(); }
+      }
+      return;
+    }
+    if (e.key === '?') { e.preventDefault(); setHelpOpen(true); return; }
+    const cardId = Number(cardEl.dataset.cardId);
+    const card = state.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    const colIdx = state.columns.findIndex((c) => c.id === card.columnId);
+    const list = visibleIn(card.columnId);
+    const i = list.findIndex((c) => c.id === cardId);
+    const focusCard = (id) => document.querySelector(`[data-card-id="${id}"]`)?.focus();
+    const arrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    if (!arrows.includes(e.key)) return;
+    e.preventDefault();
+
+    if (!e.shiftKey) {
+      if (e.key === 'ArrowUp' && i > 0) focusCard(list[i - 1].id);
+      if (e.key === 'ArrowDown' && i < list.length - 1) focusCard(list[i + 1].id);
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const step = e.key === 'ArrowLeft' ? -1 : 1;
+        for (let j = colIdx + step; j >= 0 && j < state.columns.length; j += step) {
+          const other = visibleIn(state.columns[j].id);
+          if (other.length) { focusCard(other[Math.min(i, other.length - 1)].id); break; }
+        }
+      }
+      return;
+    }
+    if (!canEdit) return;
+    focusAfter.current = cardId;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const target = state.columns[colIdx + (e.key === 'ArrowLeft' ? -1 : 1)];
+      if (target) moveTo(cardId, target.id, 0);
+    } else {
+      const full = cardsInColumn(state, card.columnId);
+      const pos = full.findIndex((c) => c.id === cardId);
+      const next = e.key === 'ArrowUp' ? pos - 1 : pos + 1;
+      if (next >= 0 && next < full.length) moveTo(cardId, card.columnId, next);
+    }
+  };
+
+  const onColumnsScroll = (e) => {
+    const el = e.currentTarget;
+    const first = el.querySelector('.col');
+    if (!first) return;
+    const w = first.getBoundingClientRect().width + 12;
+    setActiveCol(Math.min(state.columns.length - 1, Math.round(el.scrollLeft / w)));
+  };
+  const goToColumn = (i) => {
+    const col = columnsRef.current?.querySelectorAll('.col')[i];
+    col?.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', inline: 'start', block: 'nearest' });
+    setActiveCol(i);
   };
 
   const toggleType = (typeId) => setFilter((f) => ({
@@ -357,7 +494,25 @@ export function Board({ id }) {
             onClick={() => setFilter((f) => ({ ...f, late: !f.late }))}>
             <Icon name="clock" />Atrasadas {lateCount}
           </button>
+          <select id="filter-assignee" class={`select sm chip-select ${filter.assigneeId !== null ? 'on' : ''}`} aria-label="Filtrar por responsable"
+            value={filter.assigneeId ?? ''} onChange={(e) => setFilter((f) => ({ ...f, assigneeId: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) }))}>
+            <option value="">Responsable: todos</option>
+            <option value="0">Sin asignar</option>
+            {state.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {state.labels.length > 0 && (
+            <select id="filter-label" class={`select sm chip-select ${filter.labelId !== null ? 'on' : ''}`} aria-label="Filtrar por etiqueta"
+              value={filter.labelId ?? ''} onChange={(e) => setFilter((f) => ({ ...f, labelId: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) }))}>
+              <option value="">Etiqueta: todas</option>
+              {state.labels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          )}
+          {activeFilters > 0 && (
+            <button class="btn sm ghost" onClick={() => setFilter(EMPTY_FILTER)}>Quitar filtros</button>
+          )}
         </div>
+        <Link href={`/b/${boardId}/metricas`} class="btn" aria-label="Métricas"><Icon name="chart" /><span class="hide-sm">Métricas</span></Link>
+        <button class="btn ghost icon-btn hide-sm" aria-label="Atajos de teclado" onClick={() => setHelpOpen(true)}>?</button>
         {isOwner && <button class="btn" onClick={() => setSettingsOpen(true)}><Icon name="gear" /><span class="hide-sm">Configurar</span></button>}
         {canEdit && (
           <button class="btn primary" onClick={() => setOpenCard({ newInColumn: state.columns[0]?.id })} aria-label="Nueva tarjeta">
@@ -366,7 +521,15 @@ export function Board({ id }) {
         )}
       </div>
 
-      <div class="columns">
+      <nav class="col-tabs show-sm-flex" aria-label="Columnas" data-testid="col-tabs">
+        {state.columns.map((col, i) => (
+          <button key={col.id} class="col-tab" aria-current={activeCol === i ? 'true' : undefined} onClick={() => goToColumn(i)}>
+            {col.name} <span>{cardsInColumn(state, col.id).length}</span>
+          </button>
+        ))}
+      </nav>
+
+      <div class="columns" ref={columnsRef} onScroll={onColumnsScroll}>
         {state.columns.map((col) => {
           const all = cardsInColumn(state, col.id);
           const visible = predicate ? all.filter(predicate) : all;
@@ -376,7 +539,7 @@ export function Board({ id }) {
               onAdd={(columnId) => setOpenCard({ newInColumn: columnId })}>
               {visible.map((c) => (
                 <CardItem key={c.id} card={c} state={state} column={col} people={people} draggedBy={draggers.get(c.id)}
-                  canEdit={canEdit} today={today} onOpen={(cardId) => setOpenCard({ id: cardId })} />
+                  canEdit={canEdit} today={today} onOpen={(cardId) => setOpenCard({ id: cardId })} onMoveMenu={setMoveCardId} />
               ))}
             </Column>
           );
@@ -398,6 +561,17 @@ export function Board({ id }) {
         />
       )}
       {settingsOpen && <SettingsDrawer state={state} onClose={() => setSettingsOpen(false)} reload={load} />}
+      {helpOpen && <ShortcutsDialog onClose={() => setHelpOpen(false)} />}
+      {moveCardId && state.cards.some((c) => c.id === moveCardId) && (
+        <MoveSheet card={state.cards.find((c) => c.id === moveCardId)} state={state} onClose={() => setMoveCardId(null)}
+          onMove={(columnId) => {
+            const index = cardsInColumn(state, columnId).length;
+            setMoveCardId(null);
+            moveTo(moveCardId, columnId, index);
+            const col = state.columns.find((c) => c.id === columnId);
+            toast(`Movida a ${col.name}`);
+          }} />
+      )}
     </div>
   );
 }

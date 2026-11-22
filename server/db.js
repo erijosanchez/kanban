@@ -152,8 +152,19 @@ CREATE UNIQUE INDEX notifications_dedupe ON notifications(user_id, dedupe_key) W
 CREATE INDEX activity_by_card ON activity(card_id, seq);
 `;
 
+/** Fase 3: plantillas de tablero. */
+const V3 = `
+CREATE TABLE board_templates (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`;
+
 /** Ordered migrations; PRAGMA user_version records how many ran. */
-export const MIGRATIONS = [SCHEMA, V2];
+export const MIGRATIONS = [SCHEMA, V2, V3];
 
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });

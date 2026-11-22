@@ -86,13 +86,16 @@ export function moveCardLocal(state, cardId, columnId, index) {
   return { ...state, cards: state.cards.map((c) => (c.id === cardId ? moved : c)) };
 }
 
-export function makeFilter({ typeIds = [], mine = false, userId = null, text = '' } = {}) {
+export function makeFilter({ typeIds = [], mine = false, userId = null, text = '', assigneeId = null, labelId = null } = {}) {
   const needle = text.trim().toLowerCase();
   const types = new Set(typeIds);
-  if (!types.size && !mine && !needle) return null;
+  if (!types.size && !mine && !needle && assigneeId === null && labelId === null) return null;
   return (card) => {
     if (types.size && !types.has(card.typeId)) return false;
     if (mine && card.assigneeId !== userId && card.requesterId !== userId) return false;
+    if (assigneeId === 0 && card.assigneeId !== null) return false; // 0 = sin asignar
+    if (assigneeId && card.assigneeId !== assigneeId) return false;
+    if (labelId !== null && !card.labelIds.includes(labelId)) return false;
     if (needle && !card.title.toLowerCase().includes(needle) && !card.code.toLowerCase().includes(needle)) return false;
     return true;
   };

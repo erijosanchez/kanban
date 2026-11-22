@@ -5,6 +5,7 @@ Tablero Kanban en tiempo real para seguir el desarrollo de las apps del equipo. 
 **Estado:**
 - **Fase 1:** login con invitaciones, tableros y columnas configurables, tarjetas con tipo, prioridad, etiquetas, solicitante y responsable, y arrastrar y soltar en vivo con presencia.
 - **Fase 2:** checklist, comentarios con @menciones, observadores, bloqueo con motivo, historial de actividad, tiempos esperados (días hábiles, prioridad, feriados), notificaciones en vivo y respaldo diario automático.
+- **Fase 3:** vista móvil (pestañas por columna y "Mover a…"), filtros por responsable y etiqueta que se recuerdan, atajos de teclado para moverse y mover tarjetas, métricas (WIP, throughput, lead y cycle time, terminadas por semana, dónde esperan las tarjetas) y plantillas de tablero.
 
 ## Requisitos
 
@@ -47,8 +48,26 @@ Qué cubren:
 | `tests/server/cards` | Crear, editar, mover, reordenar y eliminar tarjetas; validaciones; límite WIP en modo bloquear y avisar |
 | `tests/server/realtime` | WebSocket: autenticación, origen, salas por tablero, presencia, quién arrastra qué, reconexión con eventos perdidos, expulsión al quitar acceso |
 | `tests/server/phase2` | Migraciones, calendario, bloqueo, historial, checklist, comentarios y menciones, observadores, notificaciones, alertas de tiempo, respaldos |
+| `tests/server/phase3` | Plantillas, métricas (WIP, throughput, lead/cycle time, semanas, espera por columna), servir la app tras recompilar |
 | `tests/web` | Estado del tablero en el cliente, cálculo de días hábiles y tiempos, textos de notificaciones e historial, menciones |
-| `tests/e2e` | Flujos completos en Chromium: login, invitación, tablero, tarjetas, arrastrar, filtros, teclado, dos personas en vivo, reconexión, lector, configuración, WIP, celular |
+| `tests/e2e` | Flujos completos en Chromium: login, invitación, tablero, tarjetas, arrastrar, filtros, teclado, dos personas en vivo, reconexión, lector, configuración, WIP, celular, comentarios y menciones en vivo, checklist, bloqueo, historial, tiempos, calendario, atajos, "Mover a…", filtros, métricas, plantillas, pestañas en el celular |
+
+## Uso rápido
+
+| Atajo | Acción |
+|---|---|
+| `N` | Nueva tarjeta |
+| `/` | Buscar |
+| `?` | Ver los atajos |
+| `↑ ↓ ← →` | Moverse entre tarjetas (`Enter` la abre) |
+| `Shift + ← →` | Mover la tarjeta a la columna anterior o siguiente |
+| `Shift + ↑ ↓` | Subir o bajar la tarjeta en su columna |
+
+**Métricas** (botón "Métricas" en cada tablero):
+- *Lead time:* de creada a terminada.
+- *Cycle time:* desde la primera vez que entró a una columna que "cuenta como En trabajo" hasta terminada.
+
+Ambas se miden en días calendario, sobre las tarjetas terminadas en los últimos 90 días. "Terminada" es estar en una columna que cuenta como "Terminado"; esto se define en Configurar → Columnas.
 
 ## Despliegue en un VPS
 

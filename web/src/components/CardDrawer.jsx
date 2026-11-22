@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../lib/api.js';
 import { cardsInColumn } from '../lib/board-state.js';
-import { describeHistory, timeAgo, splitMentions, mentionQuery } from '../lib/describe.js';
+import { describeHistory, timeAgo, splitMentions, mentionQuery, groupHistory, describeGroupedChecklist } from '../lib/describe.js';
 import { cardTiming } from '../../../shared/sla.js';
 import { me, toast } from '../store.js';
 import { Icon, Overlay, FormError, Avatar, PRIORITY, PriorityIcon } from './ui.jsx';
@@ -219,7 +219,7 @@ function Timeline({ detail, state, people, canEdit, onChanged }) {
   }), [people, state.columns, state.types]);
   const entries = [
     ...detail.comments.map((c) => ({ kind: 'comment', at: c.createdAt, key: `c${c.id}`, c })),
-    ...detail.history.map((h) => ({ kind: 'event', at: h.at, key: `h${h.seq}`, h })),
+    ...groupHistory(detail.history).map((h) => ({ kind: 'event', at: h.at, key: `h${h.seq}`, h })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   return (
     <div class="timeline" data-testid="timeline">
@@ -228,7 +228,7 @@ function Timeline({ detail, state, people, canEdit, onChanged }) {
         : (
           <div key={e.key} class="ev" data-testid="history-item">
             <span class="ev-dot" />
-            <span><b>{people.get(e.h.by)?.name ?? 'Alguien'}</b> {describeHistory(e.h, ctx)}</span>
+            <span><b>{people.get(e.h.by)?.name ?? 'Alguien'}</b> {e.h.count > 1 ? describeGroupedChecklist(e.h) : describeHistory(e.h, ctx)}</span>
             <span class="muted"> · {timeAgo(e.h.at)}</span>
           </div>
         )))}

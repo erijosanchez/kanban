@@ -4,7 +4,7 @@ import {
   hashPassword, verifyPassword, newToken, hashToken, initialsFor, colorFor, SESSION_DAYS, INVITE_DAYS,
 } from './auth.js';
 import { badRequest, unauthorized, forbidden, notFound, conflict } from './errors.js';
-import { DEFAULT_PRIORITY_PCT, cardTiming, dateInZone, isWorkDay } from '../shared/sla.js';
+import { DEFAULT_PRIORITY_PCT, cardTiming, dateInZone, isWorkDay, workDaysBetween } from '../shared/sla.js';
 
 export const DEFAULT_COLUMNS = [
   { name: 'Backlog', countsAs: 'todo' },
@@ -378,7 +378,13 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
   }
 
   // ---------- boards ----------
-  function createBoard(user, { name, prefix }) {
+  function createBoard(user, { name, prefix, templateId }) {
+    let template = null;
+    if (templateId !== undefined && templateId !== null) {
+      const row = q('SELECT * FROM board_templates WHERE id = ?').get(templateId);
+      if (!row) throw badRequest('La plantilla no existe.');
+      template = JSON.parse(row.data);
+    }
     const cleanName = cleanText(name, 'El nombre del tablero', { max: 80 });
     const cleanPrefix = typeof prefix === 'string' ? prefix.trim().toUpperCase() : '';
     if (!/^[A-Z][A-Z0-9]{1,5}$/.test(cleanPrefix)) {
@@ -391,15 +397,23 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
       const id = Number(q('INSERT INTO boards (name, prefix, created_by) VALUES (?, ?, ?)').run(cleanName, cleanPrefix, user.id).lastInsertRowid);
       q('INSERT INTO board_members (board_id, user_id, role) VALUES (?, ?, ?)').run(id, user.id, 'owner');
       let pos = null;
-      for (const c of DEFAULT_COLUMNS) {
+      for (const c of template?.columns ?? DEFAULT_COLUMNS) {
         pos = generateKeyBetween(pos, null);
-        q('INSERT INTO columns (board_id, name, position, wip_limit, counts_as, sla_days) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(id, c.name, pos, c.wipLimit ?? null, c.countsAs, c.slaDays ?? null);
+        q('INSERT INTO columns (board_id, name, position, wip_limit, wip_mode, counts_as, sla_days) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(id, c.name, pos, c.wipLimit ?? null, c.wipMode ?? 'warn', c.countsAs, c.slaDays ?? null);
       }
       pos = null;
-      for (const t of DEFAULT_TYPES) {
+      for (const t of template?.types ?? DEFAULT_TYPES) {
         pos = generateKeyBetween(pos, null);
         q('INSERT INTO card_types (board_id, name, color, position) VALUES (?, ?, ?, ?)').run(id, t.name, t.color, pos);
+      }
+      for (const l of template?.labels ?? []) {
+        q('INSERT INTO labels (board_id, name, color) VALUES (?, ?, ?)').run(id, l.name, l.color);
+      }
+      if (template) {
+        q('UPDATE boards SET priority_pct = ?, work_days = ?, holidays = ? WHERE id = ?').run(
+          JSON.stringify(template.priorityPct), JSON.stringify(template.workDays), JSON.stringify(template.holidays), id,
+        );
       }
       return id;
     });
@@ -454,6 +468,139 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
       emitConfig(pending, boardId, user.id);
     });
     return configOf(boardId);
+  }
+
+  // ---------- templates ----------
+  const templateDto = (t) => {
+    const data = JSON.parse(t.data);
+    return {
+      id: t.id, name: t.name, createdBy: t.created_by, createdAt: t.created_at,
+      columns: data.columns.map((c) => c.name), types: data.types.map((x) => x.name), labels: data.labels.map((x) => x.name),
+    };
+  };
+
+  function listTemplates() {
+    return q('SELECT * FROM board_templates ORDER BY name COLLATE NOCASE').all().map(templateDto);
+  }
+
+  /** Saves a board's setup (columns, types, labels, calendar) — never its cards or people. */
+  function saveTemplate(user, boardId, { name }) {
+    requireBoard(user, boardId, 'owner');
+    const n = cleanText(name, 'El nombre de la plantilla', { max: 60 });
+    if (q('SELECT 1 FROM board_templates WHERE name = ? COLLATE NOCASE').get(n)) {
+      throw conflict(`Ya existe una plantilla llamada ${n}.`, 'template_name_taken');
+    }
+    const cfg = configOf(boardId);
+    const data = {
+      columns: cfg.columns.map(({ name: cn, wipLimit, wipMode, countsAs, slaDays }) => ({ name: cn, wipLimit, wipMode, countsAs, slaDays })),
+      types: cfg.types.map(({ name: tn, color }) => ({ name: tn, color })),
+      labels: cfg.labels.map(({ name: ln, color }) => ({ name: ln, color })),
+      priorityPct: cfg.board.priorityPct, workDays: cfg.board.workDays, holidays: cfg.board.holidays,
+    };
+    const id = Number(q('INSERT INTO board_templates (name, data, created_by) VALUES (?, ?, ?)').run(n, JSON.stringify(data), user.id).lastInsertRowid);
+    return templateDto(q('SELECT * FROM board_templates WHERE id = ?').get(id));
+  }
+
+  function deleteTemplate(user, templateId) {
+    const t = q('SELECT * FROM board_templates WHERE id = ?').get(templateId);
+    if (!t) throw notFound('No se encontró la plantilla.');
+    if (t.created_by !== user.id && user.role !== 'admin') throw forbidden('Solo quien creó la plantilla o un administrador puede borrarla.');
+    q('DELETE FROM board_templates WHERE id = ?').run(templateId);
+  }
+
+  // ---------- metrics ----------
+  const DAY = 86_400_000;
+  const median = (xs) => percentile(xs, 50);
+  function percentile(xs, p) {
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
+  }
+  const round1 = (x) => (x === null ? null : Math.round(x * 10) / 10);
+
+  /**
+   * Flow metrics computed from cards and their move history.
+   * Lead time = created → reached a "Terminado" column. Cycle time = first entered an
+   * "En trabajo" column → reached "Terminado". Times are calendar days; stats use the last 90 days.
+   */
+  function getMetrics(user, boardId, { at = new Date(), weeks = 8 } = {}) {
+    requireBoard(user, boardId);
+    const cfg = configOf(boardId);
+    const kind = new Map(cfg.columns.map((c) => [c.id, c.countsAs]));
+    const rows = q('SELECT * FROM cards WHERE board_id = ?').all(boardId);
+    const today = dateInZone(at, timeZone);
+    const columnsById = new Map(cfg.columns.map((c) => [c.id, c]));
+    const cal = { workDays: cfg.board.workDays, holidays: cfg.board.holidays.map((h) => h.date) };
+
+    const firstDoing = (cardId, createdAt) => {
+      for (const a of q("SELECT type, payload, created_at FROM activity WHERE card_id = ? AND type IN ('card.created','card.moved') ORDER BY seq").all(cardId)) {
+        const { data } = JSON.parse(a.payload);
+        if (kind.get(data.card.columnId) === 'doing') return a.type === 'card.created' ? createdAt : a.created_at;
+      }
+      return null;
+    };
+
+    const finished = [];
+    let wip = 0; let blocked = 0; let late = 0;
+    for (const r of rows) {
+      const k = kind.get(r.column_id);
+      if (k === 'done') {
+        const doneAt = r.entered_column_at;
+        const start = firstDoing(r.id, r.created_at);
+        finished.push({
+          id: r.id, code: `${cfg.board.prefix}-${r.number}`, title: r.title, doneAt,
+          lead: (Date.parse(doneAt) - Date.parse(r.created_at)) / DAY,
+          cycle: start ? (Date.parse(doneAt) - Date.parse(start)) / DAY : null,
+        });
+        continue;
+      }
+      if (k === 'doing') wip++;
+      if (r.blocked) blocked++;
+      const t = cardTiming(cardDto(r, cfg.board.prefix), columnsById.get(r.column_id), cfg.board, today, timeZone);
+      if (t.status === 'late') late++;
+    }
+
+    const since = (days) => finished.filter((f) => Date.parse(f.doneAt) >= at.getTime() - days * DAY);
+    const recent = since(90);
+    const leads = recent.map((f) => f.lead);
+    const cycles = recent.map((f) => f.cycle).filter((x) => x !== null);
+
+    // Weekly throughput (weeks start on Monday, team time zone), oldest first.
+    const mondayOf = (ymd) => { const d = new Date(`${ymd}T00:00:00Z`); const wd = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - wd); return d.toISOString().slice(0, 10); };
+    const thisMonday = mondayOf(today);
+    const buckets = [];
+    for (let i = weeks - 1; i >= 0; i--) {
+      const d = new Date(`${thisMonday}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - 7 * i);
+      buckets.push({ week: d.toISOString().slice(0, 10), count: 0 });
+    }
+    const index = new Map(buckets.map((b, i) => [b.week, i]));
+    for (const f of finished) {
+      const i = index.get(mondayOf(dateInZone(new Date(f.doneAt), timeZone)));
+      if (i !== undefined) buckets[i].count++;
+    }
+
+    // Where cards are waiting right now: average working days in each open column.
+    const columns = cfg.columns.filter((c) => c.countsAs !== 'done').map((c) => {
+      const inCol = rows.filter((r) => r.column_id === c.id);
+      const ages = inCol.map((r) => workDaysBetween(dateInZone(new Date(r.entered_column_at), timeZone), today, cal));
+      return {
+        id: c.id, name: c.name, countsAs: c.countsAs, count: inCol.length, wipLimit: c.wipLimit,
+        avgDays: ages.length ? round1(ages.reduce((a, b) => a + b, 0) / ages.length) : null,
+        maxDays: ages.length ? Math.max(...ages) : null,
+      };
+    });
+
+    return {
+      wip, blocked, late,
+      throughput7: since(7).length, throughput30: since(30).length, finishedTotal: finished.length,
+      leadMedian: round1(median(leads)), cycleMedian: round1(median(cycles)), cycleP85: round1(percentile(cycles, 85)),
+      sample: recent.length,
+      weekly: buckets,
+      columns,
+      recentFinished: [...finished].sort((a, b) => (a.doneAt < b.doneAt ? 1 : -1)).slice(0, 10)
+        .map((f) => ({ ...f, lead: round1(f.lead), cycle: round1(f.cycle) })),
+    };
   }
 
   // ---------- columns ----------
@@ -1076,6 +1223,7 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     getCardDetail, setWatching, createComment, updateComment, deleteComment,
     addChecklistItem, updateChecklistItem, deleteChecklistItem,
     listNotifications, markNotificationsRead, runSlaCheck,
+    listTemplates, saveTemplate, deleteTemplate, getMetrics,
     eventsSince,
   };
 }

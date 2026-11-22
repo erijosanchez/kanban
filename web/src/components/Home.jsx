@@ -12,13 +12,17 @@ function NewBoardDialog({ onClose }) {
   const [prefixTouched, setPrefixTouched] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [templateId, setTemplateId] = useState('');
+  useEffect(() => { api.get('/api/templates').then(setTemplates, () => {}); }, []);
+  const chosen = templates.find((t) => String(t.id) === templateId);
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     try {
-      const board = await api.post('/api/boards', { name, prefix });
+      const board = await api.post('/api/boards', { name, prefix, templateId: templateId ? Number(templateId) : null });
       navigate(`/b/${board.board.id}`);
     } catch (err) {
       setError(err.message);
@@ -39,7 +43,18 @@ function NewBoardDialog({ onClose }) {
             <input id="board-prefix" class="input code" value={prefix} required maxLength={6} placeholder="PC"
               onInput={(e) => { setPrefixTouched(true); setPrefix(e.currentTarget.value.toUpperCase()); }} />
           </label>
-          <p class="form-note">Las tarjetas se numeran {prefix || 'PC'}-1, {prefix || 'PC'}-2… Arranca con Backlog, Refinement, Selected, In Progress, Review y Done; puedes cambiarlas después.</p>
+          <label class="field"><span>Empezar con</span>
+            <select id="board-template" class="select" value={templateId} onChange={(e) => setTemplateId(e.currentTarget.value)}>
+              <option value="">Columnas por defecto</option>
+              {templates.map((t) => <option key={t.id} value={t.id}>Plantilla: {t.name}</option>)}
+            </select>
+          </label>
+          <p class="form-note">
+            Las tarjetas se numeran {prefix || 'PC'}-1, {prefix || 'PC'}-2…{' '}
+            {chosen
+              ? `Columnas: ${chosen.columns.join(', ')}.`
+              : 'Arranca con Backlog, Refinement, Selected, In Progress, Review y Done; puedes cambiarlas después.'}
+          </p>
           <FormError error={error} />
           <div class="actions">
             <button type="button" class="btn ghost" onClick={onClose}>Cancelar</button>

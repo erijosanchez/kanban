@@ -7,6 +7,7 @@ import { Home } from './Home.jsx';
 import { Board } from './Board.jsx';
 import { Users } from './Users.jsx';
 import { Bell } from './Bell.jsx';
+import { Metrics } from './Metrics.jsx';
 import { startLive, stopLive, live } from '../lib/live.js';
 import { loadNotifications, addNotification, notifications } from '../lib/notifications.js';
 import { describeNotification } from '../lib/describe.js';
@@ -110,9 +111,13 @@ export function App() {
   if (p === '/login' || p === '/setup') queueMicrotask(() => navigate('/', { replace: true }));
 
   const board = p.match(/^\/b\/(\d+)$/);
+  const metrics = p.match(/^\/b\/(\d+)\/metricas$/);
   let page;
   let current = 'home';
-  if (board) {
+  if (metrics) {
+    page = <Metrics key={metrics[1]} id={metrics[1]} />;
+    current = 'board';
+  } else if (board) {
     page = <Board key={board[1]} id={board[1]} />;
     current = 'board';
   } else if (p === '/users' && me.value.role === 'admin') {

@@ -73,7 +73,7 @@ test('checklist and blocking update the card for everyone, and show in the histo
   await expect(s.carlaPage.locator('.toast', { hasText: 'bloqueó' })).toContainText(`${ADMIN.name} bloqueó`);
 
   const history = s.erick.getByTestId('timeline');
-  await expect(history).toContainText('agregó el paso “Formulario de pedido”');
+  await expect(history).toContainText('agregó 2 pasos al checklist');
   await expect(history).toContainText('completó “Formulario de pedido”');
   await expect(history).toContainText('bloqueó la tarjeta');
 

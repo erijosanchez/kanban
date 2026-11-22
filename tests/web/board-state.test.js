@@ -107,6 +107,14 @@ describe('filters', () => {
     expect(run({ text: 'pc-3' })).toEqual([3]);
     expect(run({ typeIds: [2], mine: true, userId: 7 })).toEqual([2]);
   });
+  it('filters by assignee (0 = unassigned) and by label', () => {
+    const withLabels = cards.map((c, i) => ({ ...c, labelIds: i === 2 ? [9] : [] }));
+    const r = (f) => withLabels.filter(makeFilter(f)).map((c) => c.id);
+    expect(r({ assigneeId: 7 })).toEqual([1]);
+    expect(r({ assigneeId: 0 })).toEqual([2, 3]);
+    expect(r({ labelId: 9 })).toEqual([3]);
+    expect(r({ labelId: 9, assigneeId: 7 })).toEqual([]);
+  });
 });
 
 describe('helpers', () => {

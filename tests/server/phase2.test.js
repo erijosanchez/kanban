@@ -33,7 +33,7 @@ describe('database migrations', () => {
     v1.exec("INSERT INTO users (email, name, initials, color, password_hash, role) VALUES ('a@b.c', 'Ana', 'AN', '#000000', 'x', 'admin')");
     v1.close();
     const db = openDb(file);
-    expect(db.prepare('PRAGMA user_version').get().user_version).toBe(2);
+    expect(db.prepare('PRAGMA user_version').get().user_version).toBe(MIGRATIONS.length);
     expect(db.prepare('SELECT name FROM users').get().name).toBe('Ana');
     expect(db.prepare("SELECT COUNT(*) n FROM pragma_table_info('cards') WHERE name = 'blocked'").get().n).toBe(1);
     db.close();

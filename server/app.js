@@ -194,6 +194,15 @@ export async function buildApp({
       return { ok: true };
     });
 
+    // ---------- metrics & templates ----------
+    priv.get('/api/boards/:id/metrics', async (req) => service.getMetrics(req.user, id(req.params.id)));
+    priv.get('/api/templates', async () => service.listTemplates());
+    priv.post('/api/boards/:id/template', async (req) => service.saveTemplate(req.user, id(req.params.id), body(req)));
+    priv.delete('/api/templates/:id', async (req) => {
+      service.deleteTemplate(req.user, id(req.params.id));
+      return { ok: true };
+    });
+
     // ---------- notifications ----------
     priv.get('/api/notifications', async (req) => service.listNotifications(req.user));
     priv.post('/api/notifications/read', async (req) => service.markNotificationsRead(req.user, body(req)));
@@ -220,7 +229,8 @@ export async function buildApp({
 
   // ---------- web app ----------
   if (staticDir && existsSync(staticDir)) {
-    await app.register(fastifyStatic, { root: staticDir, wildcard: false, maxAge: '1h' });
+    // wildcard: files are looked up per request, so a rebuild needs no restart.
+    await app.register(fastifyStatic, { root: staticDir, wildcard: true, maxAge: '1h' });
     app.setNotFoundHandler((req, reply) => {
       if (req.method === 'GET' && !req.url.startsWith('/api/') && req.url !== '/ws') {
         return reply.header('Cache-Control', 'no-cache').sendFile('index.html');

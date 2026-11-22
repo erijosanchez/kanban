@@ -259,10 +259,49 @@ function TimesTab({ state, run }) {
   );
 }
 
+function TemplatesSection({ state }) {
+  const [templates, setTemplates] = useState([]);
+  const [name, setName] = useState('');
+  const load = () => api.get('/api/templates').then(setTemplates, () => {});
+  useEffect(() => { load(); }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post(`/api/boards/${state.board.id}/template`, { name });
+      toast(`Plantilla ${name} guardada`);
+      setName('');
+      load();
+    } catch (err) { toast(err.message, { kind: 'error' }); }
+  };
+  const remove = async (t) => {
+    try { await api.del(`/api/templates/${t.id}`); toast(`Plantilla ${t.name} eliminada`); load(); } catch (err) { toast(err.message, { kind: 'error' }); }
+  };
+  const canDelete = (t) => t.createdBy === me.value.id || me.value.role === 'admin';
+  return (
+    <section class="field">
+      <span>Plantillas</span>
+      <p class="form-note">Guarda las columnas, tipos, etiquetas, prioridades y calendario de este tablero para crear otros iguales. No se copian tarjetas ni miembros.</p>
+      <form style={{ display: 'flex', gap: '8px' }} onSubmit={save}>
+        <input id="template-name" class="input" placeholder="Nombre de la plantilla" value={name} required maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
+        <button class="btn" disabled={!name.trim()}>Guardar como plantilla</button>
+      </form>
+      <div class="cfg-list">
+        {templates.map((t) => (
+          <div class="cfg-row" key={t.id}>
+            <span class="grow"><b>{t.name}</b><br /><span class="muted">{t.columns.join(' → ')}</span></span>
+            {canDelete(t) && <button class="btn ghost sm danger" onClick={() => remove(t)} aria-label={`Eliminar plantilla ${t.name}`}><Icon name="trash" /></button>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function BoardTab({ state, run }) {
   const [name, setName] = useState(state.board.name);
   return (
     <>
+      <TemplatesSection state={state} />
       <form style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }} onSubmit={(e) => {
         e.preventDefault();
         run(() => api.patch(`/api/boards/${state.board.id}`, { name }), 'Nombre actualizado');

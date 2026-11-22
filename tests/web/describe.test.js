@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   describeNotification, notificationTone, describeHistory, timeAgo, splitMentions, mentionQuery,
+  groupHistory, describeGroupedChecklist,
 } from '../../web/src/lib/describe.js';
 
 const data = { actorName: 'Carla Andrade', cardCode: 'PC-14', cardTitle: 'Registro de pedidos', columnName: 'In Progress' };
@@ -39,6 +40,22 @@ describe('history text', () => {
     expect(describeHistory({ type: 'card.updated', changes: [{ field: 'assigneeId', to: null }] }, ctx)).toBe('quitó al responsable');
     expect(describeHistory({ type: 'checklist.changed', action: 'done', text: 'Formulario' }, ctx)).toBe('completó “Formulario”');
     expect(describeHistory({ type: 'card.created' }, ctx)).toBe('creó la tarjeta');
+  });
+});
+
+describe('history grouping', () => {
+  const step = (seq, by, action, at) => ({ seq, type: 'checklist.changed', by, action, text: `p${seq}`, at });
+  it('merges consecutive same-person, same-action checklist steps', () => {
+    const g = groupHistory([
+      { seq: 1, type: 'card.created', by: 1, at: '2026-11-22T10:00:00Z' },
+      step(2, 2, 'added', '2026-11-22T10:01:00Z'), step(3, 2, 'added', '2026-11-22T10:02:00Z'), step(4, 2, 'added', '2026-11-22T10:03:00Z'),
+      step(5, 2, 'done', '2026-11-22T10:04:00Z'),
+      step(6, 3, 'done', '2026-11-22T10:05:00Z'),
+      step(7, 3, 'done', '2026-11-22T12:00:00Z'), // more than 30 min later
+    ]);
+    expect(g.map((x) => [x.seq, x.count ?? 1])).toEqual([[1, 1], [2, 3], [5, 1], [6, 1], [7, 1]]);
+    expect(describeGroupedChecklist(g[1])).toBe('agregó 3 pasos al checklist');
+    expect(describeGroupedChecklist({ action: 'done', count: 2 })).toBe('completó 2 pasos del checklist');
   });
 });
 

@@ -82,6 +82,32 @@ export function describeHistory(item, ctx) {
   }
 }
 
+/**
+ * Merges consecutive checklist actions of the same kind by the same person within 30 min
+ * into one entry with a count, so five added steps read as one line.
+ */
+export function groupHistory(items) {
+  const out = [];
+  for (const h of items) {
+    const prev = out[out.length - 1];
+    if (prev && h.type === 'checklist.changed' && prev.type === 'checklist.changed' && prev.by === h.by
+      && prev.action === h.action && Date.parse(h.at) - Date.parse(prev.lastAt ?? prev.at) < 30 * 60_000) {
+      prev.count = (prev.count ?? 1) + 1;
+      prev.lastAt = h.at;
+      continue;
+    }
+    out.push({ ...h });
+  }
+  return out;
+}
+
+const STEP_VERBS = { added: 'agregó', done: 'completó', undone: 'reabrió', removed: 'quitó', edited: 'editó' };
+/** Text for a grouped checklist entry: "agregó 5 pasos al checklist". */
+export function describeGroupedChecklist(item) {
+  const verb = STEP_VERBS[item.action] ?? 'cambió';
+  return item.action === 'added' ? `${verb} ${item.count} pasos al checklist` : `${verb} ${item.count} pasos del checklist`;
+}
+
 /** "ahora", "hace 5 min", "hace 3 h", "ayer", "12 nov". */
 export function timeAgo(iso, now = new Date()) {
   const then = new Date(iso);
