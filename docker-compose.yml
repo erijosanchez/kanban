@@ -1,0 +1,35 @@
+# Production on a VPS: `DOMAIN=pista.tudominio.com docker compose up -d`
+# Caddy obtains the HTTPS certificate automatically (ports 80 and 443 must be open).
+services:
+  app:
+    build: .
+    image: pista:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: "true"
+    volumes:
+      - pista-data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Define DOMAIN, por ejemplo pista.tudominio.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  pista-data:
+  caddy-data:
+  caddy-config:

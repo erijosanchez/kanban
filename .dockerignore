@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+docs
+tests
+test-results
+playwright-report
+.git
+*.db
+*.db-*

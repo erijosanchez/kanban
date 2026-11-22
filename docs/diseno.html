@@ -1,0 +1,780 @@
+<title>Pista</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: documento de una columna (máx 1180px) con maquetas a ancho completo.
+   Identidad propia: grafito frío + azul ultramar como único color de acción; semánticos (verde/ámbar/rojo) solo para estados de tiempo. */
+:root{
+  --bg:#F2F3F6; --surface:#FFFFFF; --surface-2:#F2F3F6; --ink:#171A23; --muted:#5A6072; --border:#D9DCE4;
+  --brand:#2F4FE0; --brand-strong:#1F38B0; --brand-soft:#E3E8FD; --brand-text:#2B47CC; --on-brand:#FFFFFF;
+  --accent:#FFB020; --on-accent:#171A23;
+  --ok-text:#16794A; --ok-bg:#DCF2E5; --warn-text:#8A5600; --warn-bg:#FCEBCB; --bad-text:#C0261C; --bad-bg:#FCE3E0;
+  --t-historia:#0E8FB3; --t-tarea:#1E9A5E; --t-sub:#7C8294; --t-spike:#B0459E; --t-defecto:#D93A2E;
+  --sans:"Plus Jakarta Sans",system-ui,"Segoe UI",Roboto,sans-serif; --display:"Space Grotesk","Plus Jakarta Sans",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --r-sm:4px; --r-md:10px; --r-lg:18px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0F1117; --surface:#171A23; --surface-2:#1D212C; --ink:#E8EAF0; --muted:#9AA0B2; --border:#2A2F3D;
+  --brand:#7E95FF; --brand-strong:#9DAEFF; --brand-soft:#1E2649; --brand-text:#9DAEFF; --on-brand:#0B0F24;
+  --accent:#FFB84D; --on-accent:#1A1206;
+  --ok-text:#5FD49A; --ok-bg:#12301F; --warn-text:#FFC266; --warn-bg:#3A2A0E; --bad-text:#FF8A7E; --bad-bg:#3D1A17;
+  --t-historia:#4CC3E3; --t-tarea:#4FCB8A; --t-sub:#9AA0B2; --t-spike:#E07BD0; --t-defecto:#FF6F62;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0F1117; --surface:#171A23; --surface-2:#1D212C; --ink:#E8EAF0; --muted:#9AA0B2; --border:#2A2F3D;
+  --brand:#7E95FF; --brand-strong:#9DAEFF; --brand-soft:#1E2649; --brand-text:#9DAEFF; --on-brand:#0B0F24;
+  --accent:#FFB84D; --on-accent:#1A1206;
+  --ok-text:#5FD49A; --ok-bg:#12301F; --warn-text:#FFC266; --warn-bg:#3A2A0E; --bad-text:#FF8A7E; --bad-bg:#3D1A17;
+  --t-historia:#4CC3E3; --t-tarea:#4FCB8A; --t-sub:#9AA0B2; --t-spike:#E07BD0; --t-defecto:#FF6F62;
+  color-scheme:dark}
+
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:22px}
+h1,h2,h3,.boardbar h4,.panel-head h4,.logo{font-family:var(--display)}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 80px;display:flex;flex-direction:column;gap:56px}
+h1,h2,h3{text-wrap:balance;margin:0}
+h1{font-size:40px;line-height:44px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:28px;line-height:34px;font-weight:600}
+h3{font-size:20px;line-height:28px;font-weight:600}
+p{margin:0;max-width:68ch}
+code,.code{font-family:var(--mono);font-size:13px;font-weight:500}
+.eyebrow{font-size:12px;line-height:16px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--brand-text)}
+section{display:flex;flex-direction:column;gap:20px}
+.lead{font-size:17px;line-height:26px;color:var(--muted)}
+.muted{color:var(--muted)}
+ul.clean{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;max-width:72ch}
+.note{border:1px solid var(--border);background:var(--surface);border-radius:var(--r-md);padding:16px;display:flex;flex-direction:column;gap:8px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.grid2>*{min-width:0}
+.tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:20px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:top}
+th{background:var(--surface-2);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+
+/* encabezado del documento */
+.doc-head{display:flex;flex-direction:column;gap:14px}
+.meta{display:flex;flex-wrap:wrap;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted)}
+.pill.state{background:var(--warn-bg);color:var(--warn-text);border-color:transparent}
+
+/* comparación */
+.vs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.vs-item{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.vs-item b{font-size:15px}
+.vs-row{display:grid;grid-template-columns:64px 1fr;gap:8px;font-size:14px;line-height:20px}
+.vs-row span:first-child{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding-top:2px}
+
+/* ===== maquetas ===== */
+.mock-label{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.mock-label .tag{font-size:12px;font-weight:600;color:var(--muted)}
+.frame{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);overflow:hidden;box-shadow:0 1px 0 var(--border)}
+.frame-scroll{overflow-x:auto}
+.app{min-width:1080px;display:grid;grid-template-columns:56px 1fr;font-size:13px;line-height:18px}
+.rail{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
+.logo{width:32px;height:32px;border-radius:var(--r-md);background:var(--brand);color:var(--on-brand);display:grid;place-items:center;font-weight:700;font-size:14px;margin-bottom:10px}
+.rail-btn{width:36px;height:36px;border-radius:var(--r-md);display:grid;place-items:center;color:var(--muted)}
+.rail-btn.on{background:var(--brand-soft);color:var(--brand-text)}
+.rail-btn svg{width:18px;height:18px}
+.main{display:flex;flex-direction:column;min-width:0}
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.crumb .sep{color:var(--muted);font-weight:400}
+.crumb .board-sel{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:var(--r-md);border:1px solid var(--border)}
+.search{flex:1;max-width:340px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--r-md);color:var(--muted);background:var(--surface-2)}
+.search kbd{margin-left:auto;font-family:var(--mono);font-size:11px;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 5px}
+.spacer{flex:1}
+.presence{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.stack{display:flex}
+.stack .av{margin-left:-6px;box-shadow:0 0 0 2px var(--surface)}
+.stack .av:first-child{margin-left:0}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ok-text)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--ok-text);box-shadow:0 0 0 3px var(--ok-bg)}
+.icon-btn{position:relative;width:34px;height:34px;border-radius:var(--r-md);display:grid;place-items:center;color:var(--muted);border:1px solid var(--border);background:var(--surface)}
+.icon-btn svg{width:18px;height:18px}
+.badge-n{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:9px;background:var(--bad-text);color:var(--surface);font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:var(--r-md);font-weight:600;font-size:13px;border:1px solid var(--border);background:var(--surface);color:var(--ink);font-family:inherit}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+.btn svg{width:16px;height:16px}
+
+.boardbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--border)}
+.boardbar h4{margin:0;font-size:20px;line-height:28px;font-weight:600;margin-right:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);font-size:12px;font-weight:500;color:var(--ink)}
+.chip.on{background:var(--brand-soft);border-color:var(--brand-text);color:var(--brand-text)}
+.chip .sq{width:8px;height:8px;border-radius:2px}
+.kpis{display:flex;gap:18px;margin-left:auto;font-size:12px;color:var(--muted);align-items:center}
+.kpis b{font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}
+.kpis .alert{color:var(--bad-text);font-weight:600}
+
+.cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:14px 16px 18px;align-items:start;position:relative}
+.col{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-md);display:flex;flex-direction:column;gap:8px;padding:8px;min-width:0}
+.col-head{display:flex;align-items:center;gap:8px;padding:2px 4px 4px}
+.col-head b{font-size:13px}
+.wip{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.wip.over{color:var(--bad-text);font-weight:600}
+.col-sla{font-size:11px;color:var(--muted);padding:0 4px}
+.col.over{border-color:var(--bad-text)}
+.add{font-size:12px;color:var(--muted);padding:6px 6px;display:flex;align-items:center;gap:6px}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:10px;display:flex;flex-direction:column;gap:8px;position:relative}
+.card-top{display:flex;align-items:center;gap:6px}
+.type{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--muted)}
+.type .sq{width:8px;height:8px;border-radius:2px}
+.card-top code{font-size:11px;color:var(--muted);margin-left:auto}
+.card-title{font-size:13px;line-height:18px;font-weight:500}
+.labels{display:flex;flex-wrap:wrap;gap:4px}
+.lbl{font-size:11px;line-height:16px;padding:1px 6px;border-radius:var(--r-sm);background:var(--brand-soft);color:var(--brand-text);font-weight:500}
+.card-foot{display:flex;align-items:center;gap:8px}
+.prio{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600}
+.prio svg{width:14px;height:14px}
+.p-urg{color:var(--bad-text)} .p-alta{color:var(--warn-text)} .p-media{color:var(--brand-text)} .p-baja{color:var(--muted)}
+.age{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 6px;border-radius:var(--r-sm);font-variant-numeric:tabular-nums}
+.age svg{width:12px;height:12px}
+.age.ok{background:var(--ok-bg);color:var(--ok-text)}
+.age.warn{background:var(--warn-bg);color:var(--warn-text)}
+.age.bad{background:var(--bad-bg);color:var(--bad-text)}
+.cmts{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--muted)}
+.cmts svg{width:13px;height:13px}
+.people{margin-left:auto;display:flex;align-items:center;gap:3px;color:var(--muted)}
+.people svg{width:11px;height:11px}
+.av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;flex:none}
+.av.lg{width:28px;height:28px;font-size:11px}
+.av.ghost{background:transparent;border:1px dashed var(--muted);color:var(--muted)}
+.a1{background:#0E5A78}.a2{background:#7B4FC9}.a3{background:#1F7A4D}.a4{background:#B4561B}.a5{background:#C2306A}.a6{background:#3F5866}
+.card.blocked{border-color:var(--bad-text)}
+.blocked-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--bad-text)}
+.blocked-tag svg{width:12px;height:12px}
+.card.moving{transform:rotate(1.5deg);box-shadow:0 10px 24px rgba(0,0,0,.18);outline:2px solid var(--brand-text);outline-offset:-1px}
+.moving-by{position:absolute;top:-10px;right:8px;font-size:10px;font-weight:700;background:var(--brand);color:var(--on-brand);padding:1px 6px;border-radius:var(--r-sm)}
+.drop{height:44px;border:2px dashed var(--brand-text);border-radius:var(--r-md);background:var(--brand-soft);opacity:.7}
+.toast{position:absolute;right:16px;bottom:14px;background:var(--ink);color:var(--bg);border-radius:var(--r-md);padding:8px 12px;font-size:12px;display:flex;gap:8px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.toast b{font-weight:600}
+
+/* drawer + panel notificaciones */
+.split{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:880px){.split{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;font-size:13px;line-height:18px;min-width:0}
+.panel-head{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.panel-head h4{margin:0;font-size:17px;line-height:24px;font-weight:600;flex-basis:100%}
+.panel-body{display:grid;grid-template-columns:minmax(0,1fr) 220px;}
+@media (max-width:640px){.panel-body{grid-template-columns:1fr}}
+.pb-main{padding:16px;display:flex;flex-direction:column;gap:14px;border-right:1px solid var(--border);min-width:0}
+.pb-side{padding:16px;display:flex;flex-direction:column;gap:12px;background:var(--surface-2)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field>span{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.field .val{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.timeline{display:flex;flex-direction:column;gap:12px}
+.cm{display:grid;grid-template-columns:28px 1fr;gap:8px}
+.cm .who{font-weight:600}.cm .when{color:var(--muted);font-size:12px;margin-left:6px}
+.cm .txt{margin-top:2px}
+.mention{color:var(--brand-text);font-weight:600}
+.ev{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;padding-left:36px}
+.composer{border:1px solid var(--border);border-radius:var(--r-md);padding:10px;color:var(--muted);display:flex;align-items:center;gap:8px}
+.composer .btn{margin-left:auto}
+.chk-bar{display:flex;align-items:center;gap:8px}
+.chk-bar .progress{flex:1;height:4px}
+.chk{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+.chk svg{width:12px;height:12px}
+.checklist{display:flex;flex-direction:column;gap:2px}
+.ci{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:var(--r-sm)}
+.ci .box{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--muted);display:grid;place-items:center;flex:none}
+.ci .box svg{width:12px;height:12px}
+.ci.done{color:var(--muted);text-decoration:line-through}
+.ci.done .box{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}
+.add-ci{color:var(--muted)}
+table.cfg td{vertical-align:middle}
+.grip{color:var(--muted);letter-spacing:-2px;cursor:grab;width:20px}
+.inp{display:inline-block;min-width:120px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
+.inp.num{min-width:56px;font-family:var(--mono);font-size:12px;text-align:center}
+.progress{height:6px;border-radius:3px;background:var(--border);overflow:hidden}
+.progress i{display:block;height:100%;background:var(--warn-text)}
+
+.notif-item{display:grid;grid-template-columns:28px 1fr auto;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);align-items:start}
+.notif-item:last-child{border-bottom:0}
+.notif-item.unread{background:var(--brand-soft)}
+.notif-item .t{font-size:13px;line-height:18px}
+.notif-item .s{font-size:12px;color:var(--muted);margin-top:2px}
+.dot-ico{width:28px;height:28px;border-radius:50%;display:grid;place-items:center}
+.dot-ico svg{width:15px;height:15px}
+.dot-ico.bad{background:var(--bad-bg);color:var(--bad-text)}
+.dot-ico.warn{background:var(--warn-bg);color:var(--warn-text)}
+.dot-ico.info{background:var(--brand-soft);color:var(--brand-text)}
+.tabs{display:flex;gap:4px}
+.tab{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;color:var(--muted)}
+.tab.on{background:var(--ink);color:var(--bg)}
+
+/* home de tableros */
+.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:16px}
+.bcard{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.bcard h5{margin:0;font-size:15px;line-height:20px;font-weight:600}
+.bcard .row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.flow{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px}
+.flow i{display:block;height:100%}
+.f1{background:var(--t-sub)}.f2{background:var(--t-historia)}.f3{background:var(--accent)}.f4{background:var(--ok-text)}
+.bcard .alerts{margin-left:auto;display:inline-flex;gap:6px}
+.bcard.new{border-style:dashed;align-items:center;justify-content:center;color:var(--muted);font-weight:600;min-height:132px}
+
+/* móvil */
+.phones{display:flex;gap:24px;flex-wrap:wrap;justify-content:center;padding:20px 12px}
+.phone{width:300px;max-width:100%;border:1px solid var(--border);border-radius:28px;background:var(--bg);overflow:hidden;font-size:13px;line-height:18px;box-shadow:0 1px 0 var(--border)}
+.ph-top{display:flex;align-items:center;gap:8px;padding:14px 14px 8px;background:var(--surface)}
+.ph-top b{font-size:15px}
+.ph-tabs{display:flex;gap:6px;overflow:hidden;padding:8px 14px 10px;background:var(--surface);border-bottom:1px solid var(--border)}
+.ph-tabs span{white-space:nowrap;font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+.ph-tabs span.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ph-list{padding:12px;display:flex;flex-direction:column;gap:8px}
+.sheet{background:var(--surface);border-top:1px solid var(--border);border-radius:18px 18px 0 0;padding:10px 14px 16px;display:flex;flex-direction:column;gap:6px}
+.sheet .grab{width:36px;height:4px;border-radius:2px;background:var(--border);margin:0 auto 6px}
+.sheet .opt{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:var(--r-md);border:1px solid var(--border);font-weight:500}
+.sheet .opt.cur{background:var(--brand-soft);border-color:var(--brand-text);color:var(--brand-text)}
+.sheet .opt span{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.ph-overlay{background:var(--bg);opacity:.55;height:120px}
+
+/* leyenda de tiempos */
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.legend .note{gap:10px}
+
+/* fases */
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.phase{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.phase .n{font-family:var(--mono);font-size:12px;color:var(--brand-text)}
+.phase ul{margin:0;padding-left:18px;font-size:14px;line-height:20px;display:flex;flex-direction:column;gap:4px}
+
+.q{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:14px}
+.q .qn{width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:12px;display:grid;place-items:center}
+.q p{font-size:14px;line-height:20px}
+pre.mermaid{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:16px;overflow-x:auto;margin:0}
+.fig-cap{font-size:13px;color:var(--muted)}
+:focus-visible{outline:2px solid var(--brand-text);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-board" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.3 0 4 1.5 4.5 4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 004 0"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+  <symbol id="i-p4" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="10" width="3" height="5" rx="1"/><rect x="5" y="7" width="3" height="8" rx="1"/><rect x="9" y="4" width="3" height="11" rx="1"/><rect x="13" y="1" width="2.5" height="14" rx="1"/></symbol>
+  <symbol id="i-p3" viewBox="0 0 16 16"><rect x="1" y="10" width="3" height="5" rx="1" fill="currentColor"/><rect x="5" y="7" width="3" height="8" rx="1" fill="currentColor"/><rect x="9" y="4" width="3" height="11" rx="1" fill="currentColor"/><rect x="13" y="1" width="2.5" height="14" rx="1" fill="currentColor" opacity=".25"/></symbol>
+  <symbol id="i-p2" viewBox="0 0 16 16"><rect x="1" y="10" width="3" height="5" rx="1" fill="currentColor"/><rect x="5" y="7" width="3" height="8" rx="1" fill="currentColor"/><rect x="9" y="4" width="3" height="11" rx="1" fill="currentColor" opacity=".25"/><rect x="13" y="1" width="2.5" height="14" rx="1" fill="currentColor" opacity=".25"/></symbol>
+  <symbol id="i-p1" viewBox="0 0 16 16"><rect x="1" y="10" width="3" height="5" rx="1" fill="currentColor"/><rect x="5" y="7" width="3" height="8" rx="1" fill="currentColor" opacity=".25"/><rect x="9" y="4" width="3" height="11" rx="1" fill="currentColor" opacity=".25"/><rect x="13" y="1" width="2.5" height="14" rx="1" fill="currentColor" opacity=".25"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l10 18H2z" stroke-linejoin="round"/><path d="M12 10v5M12 18v.01"/></symbol>
+  <symbol id="i-at" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M16 12v1.5a2.5 2.5 0 005 0V12a9 9 0 10-3.5 7.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-user"viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></symbol>
+</svg>
+
+<div class="wrap">
+
+<header class="doc-head">
+  <span class="eyebrow">Documento de diseño · Versión 1</span>
+  <h1>Pista</h1>
+  <p class="lead">Un tablero Kanban propio para seguir el desarrollo de las apps del equipo. Toma lo que funciona de Veltrix Flow y lo hace más rápido, más claro y en tiempo real. Este documento define pantallas, reglas de tiempos y alertas, y la arquitectura técnica. Se aprueba antes de escribir código.</p>
+  <div class="meta">
+    <span class="pill state">Borrador para revisión</span>
+    <span class="pill">22 nov 2026</span>
+    <span class="pill">Decisiones confirmadas</span>
+    <span class="pill">Identidad visual propia</span>
+  </div>
+</header>
+
+<!-- ===================== 1 ===================== -->
+<section>
+  <span class="eyebrow">Punto de partida</span>
+  <h2>Qué tomamos de Veltrix y qué cambiamos</h2>
+  <p>La captura de Veltrix Flow ("Portal del Cliente") muestra un tablero con columnas Backlog → Done, filtros por tipo de tarea, métricas de flujo y tarjetas con iniciales. Lo que mejoramos:</p>
+  <div class="vs">
+    <div class="vs-item"><b>Mover tarjetas</b>
+      <div class="vs-row"><span>Veltrix</span><span>Flechas ‹ › en cada tarjeta, una columna por clic.</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>Arrastrar y soltar a cualquier columna y posición. En móvil, botón <i>Mover a…</i>. Atajos de teclado.</span></div></div>
+    <div class="vs-item"><b>Tiempo real</b>
+      <div class="vs-row"><span>Veltrix</span><span>Hay que recargar para ver lo que movieron otros.</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>Los cambios llegan en menos de 100 ms a todos. Se ve quién está en el tablero y quién está moviendo qué.</span></div></div>
+    <div class="vs-item"><b>Quién pidió y quién hace</b>
+      <div class="vs-row"><span>Veltrix</span><span>Dos iniciales (CA, ES) sin indicar el rol de cada una.</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>Solicitante → Responsable con avatares, visible en la tarjeta y filtrable.</span></div></div>
+    <div class="vs-item"><b>Tiempos</b>
+      <div class="vs-row"><span>Veltrix</span><span>Solo "Vencido (23 oct)" cuando ya pasó la fecha.</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>Indicador de días en la columna, en verde, ámbar o rojo según el tiempo esperado (SLA). Avisa antes de vencer.</span></div></div>
+    <div class="vs-item"><b>Prioridad</b>
+      <div class="vs-row"><span>Veltrix</span><span>Un punto de color pequeño, fácil de pasar por alto.</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>4 niveles con icono de barras y texto. Se distinguen sin depender del color.</span></div></div>
+    <div class="vs-item"><b>Peso y velocidad</b>
+      <div class="vs-row"><span>Veltrix</span><span>Suite grande (Desk, CMDB, Atlas, Vault…).</span></div>
+      <div class="vs-row"><span>Nuevo</span><span>Una sola herramienta. Meta: menos de 80 KB de JavaScript y carga en menos de 1 s en la red local.</span></div></div>
+  </div>
+</section>
+
+<!-- ===================== 2 ===================== -->
+<section>
+  <span class="eyebrow">Pantalla principal</span>
+  <h2>El tablero</h2>
+  <p>Todo lo importante de una tarjeta se lee sin abrirla: tipo, código, prioridad, días en la columna, solicitante → responsable y comentarios. Las columnas muestran su límite de trabajo en curso (WIP), y se marcan en rojo cuando lo superan. Las métricas quedan en una línea; el detalle va a una vista de reportes.</p>
+
+  <div class="frame"><div class="frame-scroll"><div class="app">
+    <nav class="rail" aria-label="Navegación">
+      <div class="logo">K</div>
+      <span class="rail-btn"><svg><use href="#i-home"/></svg></span>
+      <span class="rail-btn on"><svg><use href="#i-board"/></svg></span>
+      <span class="rail-btn"><svg><use href="#i-chart"/></svg></span>
+      <span class="rail-btn"><svg><use href="#i-users"/></svg></span>
+      <span class="rail-btn"><svg><use href="#i-gear"/></svg></span>
+    </nav>
+    <div class="main">
+      <div class="topbar">
+        <div class="crumb"><span class="muted">Tableros</span><span class="sep">/</span><span class="board-sel">Portal del Cliente ▾</span></div>
+        <div class="search"><svg width="16" height="16"><use href="#i-search"/></svg>Buscar tarjeta, código o persona<kbd>/</kbd></div>
+        <span class="spacer"></span>
+        <span class="live"><i></i>En vivo</span>
+        <div class="presence"><div class="stack"><span class="av a1">ES</span><span class="av a2">CA</span><span class="av a3">CT</span><span class="av a4">SM</span></div>4 en el tablero</div>
+        <span class="icon-btn"><svg><use href="#i-bell"/></svg><span class="badge-n">3</span></span>
+        <span class="btn primary"><svg><use href="#i-plus"/></svg>Nueva tarjeta</span>
+      </div>
+      <div class="boardbar">
+        <h4>Portal del Cliente</h4>
+        <span class="chip on">Todas</span>
+        <span class="chip"><i class="sq" style="background:var(--t-historia)"></i>Historia</span>
+        <span class="chip"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span>
+        <span class="chip"><i class="sq" style="background:var(--t-spike)"></i>Spike</span>
+        <span class="chip"><i class="sq" style="background:var(--t-defecto)"></i>Defecto</span>
+        <span class="chip"><svg width="12" height="12"><use href="#i-user"/></svg>Mis tarjetas</span>
+        <div class="kpis">
+          <span>WIP<b>9</b></span><span>Throughput 7d<b>4</b></span><span>Cycle time<b>8.4 d</b></span><span class="alert">Atrasadas<b style="color:inherit">3</b></span>
+        </div>
+      </div>
+      <div class="cols">
+        <!-- Backlog -->
+        <div class="col">
+          <div class="col-head"><b>Backlog</b><span class="wip">12</span></div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-58</code></div>
+            <div class="card-title">Integración ManyChat con el Portal de Ventas</div>
+            <div class="labels"><span class="lbl">Ventas</span><span class="lbl">Integración</span></div>
+            <div class="card-foot"><span class="prio p-media"><svg><use href="#i-p2"/></svg>Media</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av ghost">?</span></span></div>
+          </div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span><code>PC-61</code></div>
+            <div class="card-title">Portada del Portal con video de fondo</div>
+            <div class="card-foot"><span class="prio p-baja"><svg><use href="#i-p1"/></svg>Baja</span><span class="cmts"><svg><use href="#i-chat"/></svg>2</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a6">VC</span></span></div>
+          </div>
+          <div class="add"><svg width="14" height="14"><use href="#i-plus"/></svg>Agregar tarjeta</div>
+        </div>
+        <!-- Refinamiento -->
+        <div class="col">
+          <div class="col-head"><b>Refinement</b><span class="wip">5 / 6</span></div>
+          <div class="card blocked">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-44</code></div>
+            <div class="card-title">Control de acceso por sede</div>
+            <span class="blocked-tag"><svg><use href="#i-lock"/></svg>Bloqueada: falta definir roles</span>
+            <div class="card-foot"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span><span class="age bad"><svg><use href="#i-clock"/></svg>6 d</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a5">JR</span></span></div>
+          </div>
+          <div class="drop" aria-label="Lugar donde caerá la tarjeta"></div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-spike)"></i>Spike</span><code>PC-49</code></div>
+            <div class="card-title">Pagos en línea: evaluar pasarelas</div>
+            <div class="labels"><span class="lbl">Pagos</span></div>
+            <div class="card-foot"><span class="prio p-media"><svg><use href="#i-p2"/></svg>Media</span><span class="age ok"><svg><use href="#i-clock"/></svg>1 d</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a3">CT</span></span></div>
+          </div>
+        </div>
+        <!-- En curso -->
+        <div class="col over">
+          <div class="col-head"><b>In Progress</b><span class="wip over">6 / 5</span></div>
+          <div class="col-sla">Límite superado: terminar antes de empezar otra</div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span><code>PC-37</code></div>
+            <div class="card-title">Plantillas genéricas de productos en el Portal</div>
+            <div class="card-foot"><span class="prio p-urg"><svg><use href="#i-p4"/></svg>Urgente</span><span class="age bad"><svg><use href="#i-clock"/></svg>Vencida 23 oct</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a4">SM</span></span></div>
+          </div>
+          <div class="card moving">
+            <span class="moving-by">CT moviendo</span>
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-40</code></div>
+            <div class="card-title">Registro de pedidos de lunas y monturas</div>
+            <div class="chk-bar"><span class="chk"><svg><use href="#i-check"/></svg>3/5</span><span class="progress"><i style="width:60%;background:var(--brand-text)"></i></span></div>
+            <div class="card-foot"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span><span class="age warn"><svg><use href="#i-clock"/></svg>4 d</span><span class="cmts"><svg><use href="#i-chat"/></svg>5</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a3">CT</span></span></div>
+          </div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-defecto)"></i>Defecto</span><code>PC-63</code></div>
+            <div class="card-title">Medidas altas se muestran sin advertencia</div>
+            <div class="card-foot"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span><span class="age ok"><svg><use href="#i-clock"/></svg>1 d</span><span class="people"><span class="av a1">ES</span><svg><use href="#i-arrow"/></svg><span class="av a4">SM</span></span></div>
+          </div>
+        </div>
+        <!-- Revisión -->
+        <div class="col">
+          <div class="col-head"><b>Review</b><span class="wip">3 / 4</span></div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-29</code></div>
+            <div class="card-title">Registrar y dar acceso al Portal a clientes nuevos</div>
+            <div class="labels"><span class="lbl">Accesos</span></div>
+            <div class="card-foot"><span class="prio p-urg"><svg><use href="#i-p4"/></svg>Urgente</span><span class="age warn"><svg><use href="#i-clock"/></svg>Vence mañana</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a1">ES</span></span></div>
+          </div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span><code>PC-33</code></div>
+            <div class="card-title">Trazabilidad del recojo de monturas</div>
+            <div class="card-foot"><span class="prio p-media"><svg><use href="#i-p2"/></svg>Media</span><span class="age ok"><svg><use href="#i-clock"/></svg>2 d</span><span class="cmts"><svg><use href="#i-chat"/></svg>1</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a1">ES</span></span></div>
+          </div>
+        </div>
+        <!-- Hecho -->
+        <div class="col">
+          <div class="col-head"><b>Done</b><span class="wip">18</span></div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-21</code></div>
+            <div class="card-title">Auditoría: identificar empresa, tienda y vendedor por operación</div>
+            <div class="card-foot"><span class="age ok">Lead time 9 d</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a1">ES</span></span></div>
+          </div>
+          <div class="card">
+            <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span><code>PC-25</code></div>
+            <div class="card-title">Botón de copiar en lista de pedidos</div>
+            <div class="card-foot"><span class="age ok">Lead time 3 d</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a1">ES</span></span></div>
+          </div>
+        </div>
+        <div class="toast"><span class="av a4">SM</span><span><b>SM</b> movió <code>PC-37</code> a In Progress · ahora</span></div>
+      </div>
+    </div>
+  </div></div></div>
+  <p class="fig-cap">Escritorio, 1280 px. Ejemplo con datos de la captura de Veltrix. La tarjeta inclinada es lo que ven los demás mientras CT la arrastra.</p>
+
+  <div class="grid2">
+    <div class="note"><h3>Anatomía de la tarjeta</h3>
+      <ul class="clean">
+        <li><b>Arriba:</b> tipo (cuadro de color + nombre) y código único <code>PC-40</code> (prefijo del tablero + número).</li>
+        <li><b>Centro:</b> título (máx. 3 líneas), etiquetas y avance del checklist (<code>3/5</code>) si tiene uno.</li>
+        <li><b>Abajo:</b> prioridad, días en la columna o fecha límite, comentarios, y <i>solicitante → responsable</i>. Un "?" punteado significa que falta asignar responsable.</li>
+        <li><b>Borde rojo + candado:</b> bloqueada, con el motivo a la vista.</li>
+      </ul></div>
+    <div class="note"><h3>Interacción</h3>
+      <ul class="clean">
+        <li>Arrastrar y soltar entre columnas y dentro de una columna para ordenar.</li>
+        <li>Clic abre el detalle en un panel lateral, sin salir del tablero.</li>
+        <li>Teclado: <code>N</code> nueva tarjeta, <code>/</code> buscar, <code>←</code>/<code>→</code> mover la tarjeta seleccionada, <code>Esc</code> cerrar.</li>
+        <li>Si alguien mueve una tarjeta, se desliza a su nuevo lugar con una animación corta y aparece un aviso abajo a la derecha.</li>
+      </ul></div>
+  </div>
+</section>
+
+<!-- ===================== 3 ===================== -->
+<section>
+  <span class="eyebrow">Detalle y alertas</span>
+  <h2>Panel de la tarjeta y notificaciones</h2>
+  <div class="split">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code class="muted">PC-40</code>
+        <span class="spacer"></span><span class="btn">Mover a… ▾</span><span class="btn">Bloquear</span>
+        <h4>Registro de pedidos de lunas y monturas</h4>
+      </div>
+      <div class="panel-body">
+        <div class="pb-main">
+          <div class="field"><span>Descripción</span><p style="font-size:13px;line-height:19px">Habilitar en el Portal el registro de pedidos de lunas y monturas, con validación por tipo de montura según los parámetros de la sede.</p></div>
+          <div class="field"><span>Checklist · 3 de 5</span>
+            <div class="checklist">
+              <div class="ci done"><i class="box"><svg><use href="#i-check"/></svg></i>Tabla de parámetros por sede</div>
+              <div class="ci done"><i class="box"><svg><use href="#i-check"/></svg></i>Formulario de pedido</div>
+              <div class="ci done"><i class="box"><svg><use href="#i-check"/></svg></i>Validación por tipo de montura</div>
+              <div class="ci"><i class="box"></i>Probar con sede Arequipa<span class="av a3" style="margin-left:auto">CT</span></div>
+              <div class="ci"><i class="box"></i>Documentar para soporte</div>
+              <div class="ci add-ci"><svg width="14" height="14"><use href="#i-plus"/></svg>Agregar paso</div>
+            </div>
+          </div>
+          <div class="field"><span>Actividad y comentarios</span></div>
+          <div class="timeline">
+            <div class="cm"><span class="av lg a2">CA</span><div><span class="who">Carla A.</span><span class="when">hace 2 h</span><div class="txt"><span class="mention">@Cristian</span> ¿la validación de monturas usa la tabla de parámetros nueva?</div></div></div>
+            <div class="cm"><span class="av lg a3">CT</span><div><span class="who">Cristian T.</span><span class="when">hace 1 h</span><div class="txt">Sí, ya está conectada. Falta probar con la sede Arequipa.</div></div></div>
+            <div class="ev"><svg width="14" height="14"><use href="#i-arrow"/></svg>Cristian T. movió de Refinement a In Progress · 18 nov</div>
+            <div class="ev"><svg width="14" height="14"><use href="#i-user"/></svg>Carla A. asignó a Cristian T. · 15 nov</div>
+          </div>
+          <div class="composer">Escribe un comentario. Usa @ para mencionar.<span class="btn primary">Comentar</span></div>
+        </div>
+        <div class="pb-side">
+          <div class="field"><span>Estado</span><div class="val"><b>In Progress</b></div></div>
+          <div class="field"><span>Prioridad</span><div class="val"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span></div></div>
+          <div class="field"><span>Solicitante</span><div class="val"><span class="av a2">CA</span>Carla A.</div></div>
+          <div class="field"><span>Responsable</span><div class="val"><span class="av a3">CT</span>Cristian T.</div></div>
+          <div class="field"><span>Fecha límite</span><div class="val">28 nov 2026</div></div>
+          <div class="field"><span>Tiempo en In Progress</span><div class="val"><span class="age warn"><svg><use href="#i-clock"/></svg>4 d de 5 d</span></div><div class="progress"><i style="width:80%"></i></div></div>
+          <div class="field"><span>Etiquetas</span><div class="val"><span class="lbl">Pedidos</span><span class="lbl">Sedes</span></div></div>
+          <div class="field"><span>Observadores</span><div class="val"><div class="stack"><span class="av a1">ES</span><span class="av a4">SM</span></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h4 style="flex-basis:auto">Notificaciones</h4><span class="spacer"></span><div class="tabs"><span class="tab on">Sin leer</span><span class="tab">Todas</span></div></div>
+      <div class="notif-item unread"><span class="dot-ico bad"><svg><use href="#i-alert"/></svg></span><div><div class="t"><code>PC-37</code> venció hace 30 días</div><div class="s">Portal del Cliente · eres responsable</div></div><span class="muted" style="font-size:11px">9:02</span></div>
+      <div class="notif-item unread"><span class="dot-ico warn"><svg><use href="#i-clock"/></svg></span><div><div class="t"><code>PC-40</code> lleva 4 de 5 días en In Progress</div><div class="s">Portal del Cliente · eres responsable</div></div><span class="muted" style="font-size:11px">8:00</span></div>
+      <div class="notif-item unread"><span class="dot-ico info"><svg><use href="#i-at"/></svg></span><div><div class="t"><b>Carla A.</b> te mencionó en <code>PC-40</code></div><div class="s">"¿la validación de monturas usa la tabla…"</div></div><span class="muted" style="font-size:11px">ayer</span></div>
+      <div class="notif-item"><span class="dot-ico info"><svg><use href="#i-user"/></svg></span><div><div class="t"><b>Erick S.</b> te asignó <code>PC-63</code></div><div class="s">App Almacén</div></div><span class="muted" style="font-size:11px">lun</span></div>
+    </div>
+  </div>
+  <p class="fig-cap">El panel se abre a la derecha del tablero en escritorio y a pantalla completa en móvil. Las notificaciones llegan al instante por la misma conexión en vivo; la campana muestra el número sin leer.</p>
+</section>
+
+<!-- ===================== 4 ===================== -->
+<section>
+  <span class="eyebrow">Tiempos y alertas</span>
+  <h2>Cómo se marca una tarjeta que se está demorando</h2>
+  <p>Cada columna puede tener un tiempo esperado (SLA) en días hábiles, que se configura por tablero y se puede ajustar por prioridad (por ejemplo, Urgente = 50 % del tiempo). Una columna sin tiempo no se controla. El sistema cuenta los días hábiles que la tarjeta lleva en su columna actual y los compara con ese tiempo. Si tiene fecha límite, se usa lo que esté más cerca de vencer.</p>
+  <div class="legend">
+    <div class="note"><span class="age ok"><svg><use href="#i-clock"/></svg>2 d</span><b>A tiempo</b><p class="muted" style="font-size:14px;line-height:20px">Menos del 75 % del tiempo esperado.</p></div>
+    <div class="note"><span class="age warn"><svg><use href="#i-clock"/></svg>4 d</span><b>Por vencer</b><p class="muted" style="font-size:14px;line-height:20px">Entre 75 % y 100 %, o fecha límite en 1 día hábil. Se avisa al responsable una vez.</p></div>
+    <div class="note"><span class="age bad"><svg><use href="#i-clock"/></svg>6 d</span><b>Atrasada</b><p class="muted" style="font-size:14px;line-height:20px">Superó el tiempo o la fecha límite. Se avisa al responsable y al solicitante, y suma al contador "Atrasadas".</p></div>
+  </div>
+
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Alerta en la app</th><th>Quién la recibe</th><th>Cuándo</th></tr></thead>
+    <tbody>
+      <tr><td>Te asignaron una tarjeta</td><td>Nuevo responsable</td><td>Al instante</td></tr>
+      <tr><td>Te mencionaron (@)</td><td>La persona mencionada</td><td>Al instante</td></tr>
+      <tr><td>Comentario nuevo</td><td>Solicitante, responsable y observadores</td><td>Al instante</td></tr>
+      <tr><td>Por vencer</td><td>Responsable</td><td>Revisión cada hora, en horario laboral</td></tr>
+      <tr><td>Atrasada</td><td>Responsable y solicitante</td><td>Al pasar a rojo, y un recordatorio diario</td></tr>
+      <tr><td>Bloqueada / desbloqueada</td><td>Solicitante y observadores</td><td>Al instante</td></tr>
+      <tr><td>Columna supera su límite WIP</td><td>Quien movió la tarjeta (aviso en pantalla)</td><td>Al soltar la tarjeta</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted" style="font-size:14px">En la versión 1 no hay correo ni WhatsApp: solo alertas dentro de la app. El modelo de datos permite agregarlos después.</p>
+</section>
+
+<!-- ===================== 4b ===================== -->
+<section>
+  <span class="eyebrow">Configuración</span>
+  <h2>Cada tablero se arma a su medida</h2>
+  <p>Un tablero nuevo arranca con las columnas Backlog, Refinement, Selected, In Progress, Review y Done, pero todo se puede cambiar desde <i>Configurar tablero</i>. Los cambios se ven en vivo para todos los que tienen el tablero abierto.</p>
+  <div class="panel">
+    <div class="panel-head"><h4 style="flex-basis:auto">Configurar tablero · Portal del Cliente</h4><span class="spacer"></span><div class="tabs"><span class="tab on">Columnas</span><span class="tab">Tipos</span><span class="tab">Etiquetas</span><span class="tab">Prioridades</span><span class="tab">Miembros</span></div></div>
+    <div class="tbl-wrap" style="border:0;border-radius:0"><table class="cfg">
+      <thead><tr><th></th><th>Columna</th><th>Límite WIP</th><th>Tiempo esperado</th><th>Cuenta como</th><th></th></tr></thead>
+      <tbody>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">Backlog</span></td><td><span class="inp num">—</span></td><td><span class="inp num">—</span></td><td><span class="chip">Por empezar</span></td><td class="muted">Quitar</td></tr>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">Refinement</span></td><td><span class="inp num">6</span></td><td><span class="inp num">3 d</span></td><td><span class="chip">Por empezar</span></td><td class="muted">Quitar</td></tr>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">Selected</span></td><td><span class="inp num">4</span></td><td><span class="inp num">—</span></td><td><span class="chip">Por empezar</span></td><td class="muted">Quitar</td></tr>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">In Progress</span></td><td><span class="inp num">5</span></td><td><span class="inp num">5 d</span></td><td><span class="chip on">En trabajo</span></td><td class="muted">Quitar</td></tr>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">Review</span></td><td><span class="inp num">4</span></td><td><span class="inp num">2 d</span></td><td><span class="chip on">En trabajo</span></td><td class="muted">Quitar</td></tr>
+        <tr><td class="grip">⋮⋮</td><td><span class="inp">Done</span></td><td><span class="inp num">—</span></td><td><span class="inp num">—</span></td><td><span class="chip" style="color:var(--ok-text)">Terminado</span></td><td class="muted">Quitar</td></tr>
+      </tbody>
+    </table></div>
+    <div style="padding:12px 16px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--border)"><span class="btn"><svg><use href="#i-plus"/></svg>Agregar columna</span><span class="spacer"></span><span class="btn">Guardar como plantilla</span></div>
+  </div>
+  <div class="grid2">
+    <div class="note"><h3>Qué se puede configurar</h3>
+      <ul class="clean">
+        <li><b>Columnas:</b> agregar, renombrar, reordenar arrastrando, quitar (pide a qué columna mover sus tarjetas).</li>
+        <li><b>Límite WIP</b> por columna. Al superarlo, la columna se marca en rojo; el dueño del tablero puede elegir si solo avisa o si bloquea soltar más tarjetas.</li>
+        <li><b>Tiempo esperado</b> por columna, en días hábiles, con ajuste por prioridad.</li>
+        <li><b>"Cuenta como"</b> le dice a las métricas dónde empieza el trabajo (cycle time) y dónde termina.</li>
+      </ul></div>
+    <div class="note"><h3>Además</h3>
+      <ul class="clean">
+        <li><b>Tipos de tarjeta</b> con nombre y color: Historia, Tarea, Spike y Defecto al inicio.</li>
+        <li><b>Etiquetas</b> y <b>prioridades</b> propias del tablero.</li>
+        <li><b>Miembros</b> con rol: dueño, editor o lector.</li>
+        <li><b>Plantillas:</b> guardar la configuración de un tablero para crear otros iguales.</li>
+        <li><b>Días hábiles:</b> qué días y feriados no cuentan para los tiempos.</li>
+      </ul></div>
+  </div>
+</section>
+
+<!-- ===================== 5 ===================== -->
+<section>
+  <span class="eyebrow">Navegación</span>
+  <h2>Inicio: todos los tableros</h2>
+  <p>Un tablero por app o proyecto. El inicio resume cada uno en una línea de flujo (cuántas tarjetas hay en cada etapa) y muestra las atrasadas para saber dónde mirar primero.</p>
+  <div class="frame"><div class="boards">
+    <div class="bcard"><div class="row"><code>PC</code><span class="alerts"><span class="age bad">3 atrasadas</span></span></div><h5>Portal del Cliente</h5>
+      <div class="flow"><i class="f1" style="flex:17"></i><i class="f2" style="flex:3"></i><i class="f3" style="flex:9"></i><i class="f4" style="flex:18"></i></div>
+      <div class="row"><div class="stack"><span class="av a1">ES</span><span class="av a2">CA</span><span class="av a3">CT</span></div><span>47 tarjetas</span></div></div>
+    <div class="bcard"><div class="row"><code>ALM</code><span class="alerts"><span class="age warn">1 por vencer</span></span></div><h5>App Almacén</h5>
+      <div class="flow"><i class="f1" style="flex:8"></i><i class="f2" style="flex:4"></i><i class="f3" style="flex:5"></i><i class="f4" style="flex:22"></i></div>
+      <div class="row"><div class="stack"><span class="av a4">SM</span><span class="av a1">ES</span></div><span>39 tarjetas</span></div></div>
+    <div class="bcard"><div class="row"><code>FAC</code><span class="alerts"><span class="age ok">Al día</span></span></div><h5>Facturación electrónica</h5>
+      <div class="flow"><i class="f1" style="flex:6"></i><i class="f2" style="flex:2"></i><i class="f3" style="flex:3"></i><i class="f4" style="flex:9"></i></div>
+      <div class="row"><div class="stack"><span class="av a5">JR</span><span class="av a6">VC</span></div><span>20 tarjetas</span></div></div>
+    <div class="bcard new"><span style="display:inline-flex;gap:6px;align-items:center"><svg width="16" height="16"><use href="#i-plus"/></svg>Nuevo tablero</span></div>
+  </div></div>
+  <p class="fig-cap">Barra de flujo: gris = Backlog, azul = Refinement/Selected, ámbar = In Progress/Review, verde = Done.</p>
+</section>
+
+<!-- ===================== 6 ===================== -->
+<section>
+  <span class="eyebrow">Responsivo</span>
+  <h2>En el celular</h2>
+  <p>En pantallas angostas el tablero muestra una columna a la vez, con pestañas arriba y deslizamiento lateral. Arrastrar con el dedo es poco preciso, así que mover se hace con <i>Mover a…</i>, que abre una hoja con las columnas y cuántas tarjetas tiene cada una.</p>
+  <div class="frame"><div class="phones">
+    <div class="phone">
+      <div class="ph-top"><b>Portal del Cliente</b><span class="spacer"></span><span class="icon-btn"><svg><use href="#i-bell"/></svg><span class="badge-n">3</span></span></div>
+      <div class="ph-tabs"><span>Backlog 12</span><span class="on">In Progress 6</span><span>Review 3</span><span>Done</span></div>
+      <div class="ph-list">
+        <div class="card">
+          <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-tarea)"></i>Tarea</span><code>PC-37</code></div>
+          <div class="card-title">Plantillas genéricas de productos en el Portal</div>
+          <div class="card-foot"><span class="prio p-urg"><svg><use href="#i-p4"/></svg>Urgente</span><span class="age bad"><svg><use href="#i-clock"/></svg>Vencida</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a4">SM</span></span></div>
+        </div>
+        <div class="card">
+          <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-historia)"></i>Historia</span><code>PC-40</code></div>
+          <div class="card-title">Registro de pedidos de lunas y monturas</div>
+          <div class="card-foot"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span><span class="age warn"><svg><use href="#i-clock"/></svg>4 d</span><span class="people"><span class="av a2">CA</span><svg><use href="#i-arrow"/></svg><span class="av a3">CT</span></span></div>
+        </div>
+        <div class="card">
+          <div class="card-top"><span class="type"><i class="sq" style="background:var(--t-defecto)"></i>Defecto</span><code>PC-63</code></div>
+          <div class="card-title">Medidas altas se muestran sin advertencia</div>
+          <div class="card-foot"><span class="prio p-alta"><svg><use href="#i-p3"/></svg>Alta</span><span class="age ok"><svg><use href="#i-clock"/></svg>1 d</span><span class="people"><span class="av a1">ES</span><svg><use href="#i-arrow"/></svg><span class="av a4">SM</span></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="phone">
+      <div class="ph-top"><b>Mover PC-40</b></div>
+      <div class="ph-overlay"></div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="opt">Backlog<span>12</span></div>
+        <div class="opt">Refinement<span>5 / 6</span></div>
+        <div class="opt cur">In Progress (actual)<span>6 / 5</span></div>
+        <div class="opt">Review<span>3 / 4</span></div>
+        <div class="opt">Done<span>18</span></div>
+      </div>
+    </div>
+  </div></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Ancho</th><th>Tablero</th><th>Detalle de tarjeta</th></tr></thead>
+    <tbody>
+      <tr><td>≥ 1200 px</td><td>Todas las columnas visibles; scroll horizontal si hay más de 6</td><td>Panel lateral de 480 px</td></tr>
+      <tr><td>768 – 1199 px</td><td>Columnas de 280 px con scroll horizontal</td><td>Panel lateral a 70 % del ancho</td></tr>
+      <tr><td>&lt; 768 px</td><td>Una columna por vez, pestañas y deslizamiento</td><td>Pantalla completa</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================== 7 ===================== -->
+<section>
+  <span class="eyebrow">Arquitectura</span>
+  <h2>Cómo funciona por dentro</h2>
+  <p>La app corre en un VPS en la nube, así que el equipo la usa desde la oficina, la casa o el celular. Un solo proceso Node.js sirve la app, guarda los datos en SQLite (un archivo, sin instalar base de datos) y mantiene una conexión WebSocket abierta con cada navegador. Delante va Caddy, que pone HTTPS automático con el dominio. Cuando alguien mueve una tarjeta, el servidor la guarda y la reenvía a todos los que están viendo ese tablero.</p>
+  <pre class="mermaid">
+flowchart LR
+  subgraph Navegadores
+    A[Erick · PC oficina]
+    B[Carla · laptop casa]
+    C[Cristian · celular]
+  end
+  subgraph VPS["VPS Ubuntu + Docker"]
+    P[Caddy: HTTPS y dominio]
+    H[HTTP: login, archivos, API REST]
+    W[WebSocket: salas por tablero]
+    J[Revisor de tiempos cada hora]
+    D[(SQLite pista.db)]
+  end
+  R[(Respaldo diario fuera del VPS)]
+  A <-->|wss://| P
+  B <-->|wss://| P
+  C <-->|wss://| P
+  P --> H
+  P --> W
+  H --> D
+  W --> D
+  J --> D
+  J -->|alertas| W
+  D -.->|copia cifrada| R
+  </pre>
+
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Pieza</th><th>Elección</th><th>Por qué</th></tr></thead>
+    <tbody>
+      <tr><td>Servidor</td><td>Node.js 22 LTS + Fastify</td><td>Rápido, poco consumo (&lt; 100 MB de RAM), el equipo ya usa JavaScript.</td></tr>
+      <tr><td>Tiempo real</td><td>WebSocket con la librería <code>ws</code></td><td>Conexión directa, sin servicios externos; latencia de pocos milisegundos en red local.</td></tr>
+      <tr><td>Base de datos</td><td>SQLite con <code>better-sqlite3</code>, modo WAL</td><td>Un solo archivo, respaldos copiándolo, sobra para un equipo de hasta ~50 personas.</td></tr>
+      <tr><td>Interfaz</td><td>Preact + Signals, compilado con Vite</td><td>API igual a React pero de 4 KB; solo se redibuja la tarjeta que cambió.</td></tr>
+      <tr><td>Arrastrar y soltar</td><td>SortableJS</td><td>Probado en mouse y táctil, ~14 KB.</td></tr>
+      <tr><td>Login</td><td>Usuario + contraseña (Argon2), cookie de sesión <code>httpOnly</code></td><td>Sin dependencias externas. Se puede conectar a Google Workspace o Microsoft después.</td></tr>
+      <tr><td>Estilos</td><td>CSS propio con variables de color, tema claro y oscuro</td><td>Sin frameworks pesados.</td></tr>
+      <tr><td>Hosting</td><td>VPS de 1 vCPU y 1 GB de RAM (Hetzner, DigitalOcean o similar), Docker Compose</td><td>Desde unos 5 USD al mes; sobra para el equipo. Actualizar es un <code>docker compose pull</code>.</td></tr>
+      <tr><td>HTTPS</td><td>Caddy como proxy, certificado Let's Encrypt automático</td><td>Necesario al estar en internet: protege contraseñas y sesiones.</td></tr>
+      <tr><td>Respaldos</td><td>Copia diaria de la base, cifrada, a un almacenamiento externo (S3, Backblaze o Google Drive)</td><td>Si el VPS falla, se restaura en minutos. Se guardan 30 días.</td></tr>
+      <tr><td>Seguridad</td><td>Límite de intentos de login, cookies <code>Secure</code> + <code>SameSite</code>, solo usuarios invitados por un admin</td><td>Nadie puede registrarse solo desde internet.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================== 8 ===================== -->
+<section>
+  <span class="eyebrow">Tiempo real</span>
+  <h2>Qué pasa al mover una tarjeta</h2>
+  <p>La tarjeta se mueve en tu pantalla al instante, sin esperar al servidor (actualización optimista). El servidor confirma y avisa a los demás. Si algo falla, la tarjeta vuelve a su lugar y se explica por qué.</p>
+  <pre class="mermaid">
+sequenceDiagram
+  participant CT as Cristian (navegador)
+  participant S as Servidor
+  participant Otros as Otros en el tablero
+  CT->>CT: Suelta PC-40 en Review (se ve al instante)
+  CT->>S: card.move {id, columna, posición, versión 7}
+  S->>S: Valida permiso, guarda, versión 8, registra actividad
+  S-->>CT: ok {versión 8, seq 1042}
+  S-->>Otros: card.moved {PC-40, Review, por CT, seq 1042}
+  Otros->>Otros: Anima la tarjeta a su nuevo lugar + aviso
+  </pre>
+  <div class="grid2">
+    <div class="note"><h3>Orden sin reescribir la columna</h3><p style="font-size:14px;line-height:20px">Cada tarjeta guarda una posición tipo texto ordenable (<i>fractional index</i>): al soltar entre "a" y "b" recibe "an". Mover una tarjeta cambia una sola fila en la base de datos, no toda la columna.</p></div>
+    <div class="note"><h3>Dos personas, la misma tarjeta</h3><p style="font-size:14px;line-height:20px">Cada tarjeta tiene un número de versión. Gana el último cambio que llega al servidor, y quien perdió ve la tarjeta saltar a su lugar real con un aviso: "Carla movió PC-40 a Done". En la descripción, si dos personas editan a la vez, se avisa antes de sobrescribir.</p></div>
+    <div class="note"><h3>Se cae el internet o el wifi</h3><p style="font-size:14px;line-height:20px">El indicador "En vivo" cambia a "Reconectando…". Al volver, el navegador pide los cambios desde el último <code>seq</code> que recibió y se pone al día sin recargar. Si pasó mucho tiempo, vuelve a cargar el tablero completo.</p></div>
+    <div class="note"><h3>Presencia</h3><p style="font-size:14px;line-height:20px">Se ve quién está en el tablero y qué tarjeta está arrastrando o editando cada uno. Esto viaja por la misma conexión y no se guarda en la base de datos.</p></div>
+  </div>
+</section>
+
+<!-- ===================== 9 ===================== -->
+<section>
+  <span class="eyebrow">Datos</span>
+  <h2>Qué se guarda</h2>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Tabla</th><th>Campos principales</th><th>Notas</th></tr></thead>
+    <tbody>
+      <tr><td><code>users</code></td><td>id, nombre, email, contraseña (hash), iniciales, color, rol global, activo</td><td>Rol: admin o miembro.</td></tr>
+      <tr><td><code>boards</code></td><td>id, nombre, prefijo (<code>PC</code>), siguiente número, archivado</td><td>Un tablero por app o proyecto.</td></tr>
+      <tr><td><code>board_members</code></td><td>tablero, usuario, rol</td><td>Rol en el tablero: dueño, editor o lector.</td></tr>
+      <tr><td><code>columns</code></td><td>id, tablero, nombre, posición, límite WIP, modo WIP (avisar/bloquear), horas esperadas, cuenta_como</td><td>"cuenta_como" (por empezar / en trabajo / terminado) alimenta las métricas.</td></tr>
+      <tr><td><code>card_types</code></td><td>id, tablero, nombre, color, icono</td><td>Historia, Tarea, Spike y Defecto por defecto; cada tablero agrega, edita o quita tipos.</td></tr>
+      <tr><td><code>priorities</code></td><td>tablero, nombre, nivel, % del tiempo esperado</td><td>Urgente, Alta, Media, Baja por defecto; Urgente = 50 %.</td></tr>
+      <tr><td><code>calendar</code></td><td>tablero, días laborables, feriados</td><td>Para contar solo días hábiles.</td></tr>
+      <tr><td><code>cards</code></td><td>id, tablero, número, columna, posición, título, descripción, tipo, prioridad, solicitante, responsable, fecha límite, bloqueada + motivo, entró_a_columna, versión, creada/actualizada</td><td>"entró_a_columna" alimenta el indicador de días.</td></tr>
+      <tr><td><code>labels</code>, <code>card_labels</code></td><td>nombre, color / tarjeta, etiqueta</td><td>Por tablero.</td></tr>
+      <tr><td><code>checklist_items</code></td><td>id, tarjeta, texto, hecho, responsable (opcional), posición</td><td>Reemplaza a las subtareas.</td></tr>
+      <tr><td><code>card_watchers</code></td><td>tarjeta, usuario</td><td>Observadores que reciben alertas.</td></tr>
+      <tr><td><code>comments</code></td><td>id, tarjeta, autor, texto, menciones, editado, fecha</td><td>Texto con formato básico (negrita, listas, enlaces).</td></tr>
+      <tr><td><code>activity</code></td><td>seq, tablero, tarjeta, usuario, acción, antes, después, fecha</td><td>Historial completo. Sirve para métricas (lead/cycle time) y para ponerse al día al reconectar.</td></tr>
+      <tr><td><code>notifications</code></td><td>id, usuario, tipo, tarjeta, texto, leída, fecha</td><td>Alertas de la campana.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================== 10 ===================== -->
+<section>
+  <span class="eyebrow">Plan</span>
+  <h2>Fases de construcción</h2>
+  <div class="phases">
+    <div class="phase"><span class="n">Fase 1</span><b>Base en tiempo real</b><ul><li>Login, usuarios invitados y roles</li><li>Tableros y columnas configurables (agregar, quitar, reordenar, WIP)</li><li>Arrastrar y soltar en vivo, presencia</li><li>Tipos, prioridad, etiquetas, solicitante y responsable</li><li>Despliegue en el VPS con HTTPS</li></ul></div>
+    <div class="phase"><span class="n">Fase 2</span><b>Seguimiento</b><ul><li>Panel de detalle con checklist, comentarios y @menciones</li><li>Historial de actividad</li><li>Tiempos esperados por columna y prioridad, días hábiles</li><li>Notificaciones en la app</li><li>Respaldo diario automático</li></ul></div>
+    <div class="phase"><span class="n">Fase 3</span><b>Pulido</b><ul><li>Vista móvil completa</li><li>Filtros, búsqueda y atajos de teclado</li><li>Métricas: WIP, throughput, lead y cycle time</li><li>Plantillas de tablero</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================== 11 ===================== -->
+<section>
+  <span class="eyebrow">Decidido</span>
+  <h2>Decisiones confirmadas</h2>
+  <div class="grid2">
+    <div class="q"><span class="qn">1</span><p><b>Tipos de tarjeta:</b> solo de desarrollo (Historia, Tarea, Spike, Defecto). Sin tipos de RR. HH. Cada tablero puede agregar más.</p></div>
+    <div class="q"><span class="qn">2</span><p><b>Columnas:</b> en inglés (Backlog, Refinement, Selected, In Progress, Review, Done), totalmente configurables: agregar, quitar, renombrar, reordenar y límite de tarjetas.</p></div>
+    <div class="q"><span class="qn">3</span><p><b>Tiempos esperados:</b> configurables por columna y prioridad. Al crear un tablero se sugieren Refinement 3, In Progress 5, Review 2 días hábiles, editables.</p></div>
+    <div class="q"><span class="qn">4</span><p><b>Servidor:</b> VPS en la nube con Docker, HTTPS y dominio propio; accesible desde cualquier lugar.</p></div>
+    <div class="q"><span class="qn">5</span><p><b>Subtareas:</b> checklist dentro de la tarjeta, con responsable opcional por paso y avance visible (3/5).</p></div>
+    <div class="q"><span class="qn">6</span><p><b>Nombre:</b> <b>Pista</b>. Cada tarea corre por su pista hasta la meta.</p></div>
+  </div>
+</section>
+
+</div>
