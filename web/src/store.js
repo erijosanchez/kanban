@@ -12,6 +12,9 @@ export function navigate(to, { replace = false } = {}) {
 }
 addEventListener('popstate', () => { path.value = location.pathname; });
 
+/** Set by a notification click: the board page opens this card once it is loaded. */
+export const openCardRequest = signal(null);
+
 // ---------- toasts ----------
 export const toasts = signal([]);
 let toastId = 1;

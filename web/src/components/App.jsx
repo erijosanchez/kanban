@@ -1,13 +1,38 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, setUnauthorizedHandler } from '../lib/api.js';
-import { me, path, navigate, theme, applyTheme } from '../store.js';
+import { me, path, navigate, theme, applyTheme, toast } from '../store.js';
 import { Icon, Link, Avatar, Toasts } from './ui.jsx';
 import { Login, Setup, AcceptInvite } from './Auth.jsx';
 import { Home } from './Home.jsx';
 import { Board } from './Board.jsx';
 import { Users } from './Users.jsx';
+import { Bell } from './Bell.jsx';
+import { startLive, stopLive, live } from '../lib/live.js';
+import { loadNotifications, addNotification, notifications } from '../lib/notifications.js';
+import { describeNotification } from '../lib/describe.js';
 
 setUnauthorizedHandler(() => { me.value = null; });
+
+const TOAST_TYPES = new Set(['mention', 'assigned', 'blocked']);
+
+/** Keeps one live connection while logged in and feeds the bell. */
+function useLiveSession(user) {
+  useEffect(() => {
+    if (!user) return undefined;
+    startLive({ onUnauthorized: () => { me.value = null; } });
+    loadNotifications();
+    const off = live.listen((msg) => {
+      if (msg.type !== 'notification') return;
+      addNotification(msg.notification);
+      if (TOAST_TYPES.has(msg.notification.type)) toast(describeNotification(msg.notification).title);
+    });
+    return () => {
+      off();
+      stopLive();
+      notifications.value = { items: [], unread: 0 };
+    };
+  }, [user?.id]);
+}
 
 function UserMenu() {
   const [open, setOpen] = useState(false);
@@ -52,6 +77,7 @@ function Shell({ children, current }) {
           {user.role === 'admin' && <Link href="/users" aria-current={current === 'users' ? 'page' : undefined}>Usuarios</Link>}
         </nav>
         <span class="spacer" />
+        <Bell />
         <button class="btn ghost icon-btn" aria-label="Cambiar tema"
           onClick={() => applyTheme(document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) ? 'light' : 'dark')}>
           <Icon name="moon" />
@@ -65,6 +91,7 @@ function Shell({ children, current }) {
 
 export function App() {
   const [needsSetup, setNeedsSetup] = useState(null);
+  useLiveSession(me.value);
 
   useEffect(() => {
     api.get('/api/setup').then((r) => setNeedsSetup(r.needsSetup), () => setNeedsSetup(false));

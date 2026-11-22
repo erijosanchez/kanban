@@ -26,6 +26,7 @@ export function createSocket({ onMessage, onStatus, onUnauthorized, url } = {}) 
     ws = new WebSocket(wsUrl);
     ws.onopen = () => {
       attempt = 0;
+      onStatus?.('live');
       subscribeNow();
       clearInterval(pingTimer);
       pingTimer = setInterval(() => send({ type: 'ping' }), 25_000);
@@ -33,7 +34,6 @@ export function createSocket({ onMessage, onStatus, onUnauthorized, url } = {}) 
     ws.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
-      if (msg.type === 'subscribed') onStatus?.('live');
       onMessage?.(msg);
     };
     ws.onclose = (e) => {
@@ -61,7 +61,10 @@ export function createSocket({ onMessage, onStatus, onUnauthorized, url } = {}) 
       wanted = { boardId, getLastSeq };
       subscribeNow();
     },
-    unsubscribe() { wanted = null; },
+    unsubscribe() {
+      wanted = null;
+      send({ type: 'unsubscribe' });
+    },
     drag(cardId) { send({ type: 'drag', cardId }); },
     stop() {
       stopped = true;

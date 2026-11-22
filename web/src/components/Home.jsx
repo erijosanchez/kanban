@@ -4,7 +4,7 @@ import { suggestPrefix } from '../lib/board-state.js';
 import { navigate } from '../store.js';
 import { Icon, Link, Avatar, Overlay, FormError } from './ui.jsx';
 
-const ROLE_LABEL = { owner: 'Dueño', editor: 'Editor', viewer: 'Lector' };
+const ROLE_LABEL = { owner: 'Dueño', editor: 'Editor', viewer: 'Lector', admin: 'Admin' };
 
 function NewBoardDialog({ onClose }) {
   const [name, setName] = useState('');

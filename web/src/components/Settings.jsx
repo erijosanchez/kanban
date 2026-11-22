@@ -92,7 +92,7 @@ function ColumnsTab({ state, run }) {
   };
   return (
     <>
-      <p class="form-note">El límite WIP marca la columna en rojo al superarse; con "Bloquear" no deja soltar más tarjetas. Los días esperados se usarán en la Fase 2 para avisar de tarjetas demoradas.</p>
+      <p class="form-note">El límite WIP marca la columna en rojo al superarse; con "Bloquear" no deja soltar más tarjetas. Los días esperados son días hábiles: al llegar al 75 % la tarjeta se marca en ámbar y al superarlos, en rojo. Ajusta prioridades y feriados en la pestaña Tiempos.</p>
       <div class="cfg-list">
         {state.columns.map((c, i) => (
           <ColumnRow key={c.id} col={c} index={i} columns={state.columns} run={run} count={cardsInColumn(state, c.id).length} />
@@ -186,6 +186,79 @@ function MembersTab({ state, run }) {
   );
 }
 
+const DAYS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
+const PRIO = [['urgent', 'Urgente'], ['high', 'Alta'], ['medium', 'Media'], ['low', 'Baja']];
+
+function TimesTab({ state, run }) {
+  const b = state.board;
+  const [pct, setPct] = useState({ ...b.priorityPct });
+  const [days, setDays] = useState(b.workDays);
+  const [holidays, setHolidays] = useState(b.holidays);
+  const [hDate, setHDate] = useState('');
+  const [hName, setHName] = useState('');
+  const dirty = JSON.stringify(pct) !== JSON.stringify(b.priorityPct) || days.join() !== b.workDays.join()
+    || JSON.stringify(holidays) !== JSON.stringify(b.holidays);
+  const toggleDay = (d) => setDays(days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort());
+  const addHoliday = () => {
+    if (!hDate || holidays.some((h) => h.date === hDate)) return;
+    setHolidays([...holidays, { date: hDate, name: hName.trim() }].sort((x, y) => (x.date < y.date ? -1 : 1)));
+    setHDate('');
+    setHName('');
+  };
+  const save = () => run(() => api.patch(`/api/boards/${b.id}`, {
+    priorityPct: Object.fromEntries(Object.entries(pct).map(([k, v]) => [k, Number(v)])), workDays: days, holidays,
+  }), 'Tiempos guardados');
+
+  return (
+    <>
+      <section class="field">
+        <span>Tiempo según prioridad</span>
+        <p class="form-note">Porcentaje de los días esperados de cada columna. Con 50 %, una tarjeta Urgente en una columna de 4 días tiene 2.</p>
+        <div class="cfg-row">
+          {PRIO.map(([k, label]) => (
+            <label class="mini" key={k}><span>{label}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <input class="input sm num" type="number" min="10" max="500" step="5" value={pct[k]} aria-label={`Porcentaje ${label}`}
+                  onInput={(e) => setPct({ ...pct, [k]: e.currentTarget.value })} />%
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section class="field">
+        <span>Días laborables</span>
+        <div class="label-pick">
+          {DAYS.map(([d, label]) => (
+            <button type="button" key={d} class="chip" aria-pressed={days.includes(d)} onClick={() => toggleDay(d)}>{label}</button>
+          ))}
+        </div>
+      </section>
+      <section class="field">
+        <span>Feriados</span>
+        <p class="form-note">No cuentan como días hábiles y ese día no se envían alertas.</p>
+        <div class="cfg-list">
+          {holidays.map((h) => (
+            <div class="cfg-row" key={h.date}>
+              <code>{h.date}</code><span class="grow">{h.name || <span class="muted">Sin nombre</span>}</span>
+              <button type="button" class="btn ghost icon-btn sm danger" aria-label={`Quitar feriado ${h.date}`}
+                onClick={() => setHolidays(holidays.filter((x) => x.date !== h.date))}><Icon name="trash" /></button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <input id="holiday-date" type="date" class="input" style={{ width: 'auto' }} value={hDate} onInput={(e) => setHDate(e.currentTarget.value)} />
+          <input id="holiday-name" class="input" style={{ flex: '1 1 160px', width: 'auto' }} placeholder="Nombre (opcional)" value={hName} maxLength={60}
+            onInput={(e) => setHName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') addHoliday(); }} />
+          <button type="button" class="btn" onClick={addHoliday} disabled={!hDate}><Icon name="plus" />Agregar feriado</button>
+        </div>
+      </section>
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <button class="btn primary" onClick={save} disabled={!dirty || !days.length}>Guardar tiempos</button>
+      </div>
+    </>
+  );
+}
+
 function BoardTab({ state, run }) {
   const [name, setName] = useState(state.board.name);
   return (
@@ -214,7 +287,7 @@ function BoardTab({ state, run }) {
 export function SettingsDrawer({ state, onClose, reload }) {
   const [tab, setTab] = useState('columns');
   const run = useAction(reload);
-  const tabs = { columns: 'Columnas', types: 'Tipos', labels: 'Etiquetas', members: 'Miembros', board: 'Tablero' };
+  const tabs = { columns: 'Columnas', times: 'Tiempos', types: 'Tipos', labels: 'Etiquetas', members: 'Miembros', board: 'Tablero' };
   return (
     <Overlay onClose={onClose} label="Configurar tablero">
       <div class="drawer wide" data-testid="settings">
@@ -230,6 +303,7 @@ export function SettingsDrawer({ state, onClose, reload }) {
             ))}
           </div>
           {tab === 'columns' && <ColumnsTab state={state} run={run} />}
+          {tab === 'times' && <TimesTab state={state} run={run} />}
           {tab === 'types' && <NamedColorTab kind="types" items={state.types} state={state} run={run} />}
           {tab === 'labels' && <NamedColorTab kind="labels" items={state.labels} state={state} run={run} />}
           {tab === 'members' && <MembersTab state={state} run={run} />}

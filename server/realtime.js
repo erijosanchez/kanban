@@ -1,8 +1,8 @@
 /**
  * Realtime hub: one WebSocket per browser tab, subscribed to at most one board.
  *
- * Client → server: {type:'subscribe', boardId, lastSeq}  {type:'drag', cardId|null}  {type:'ping'}
- * Server → client: {type:'subscribed', boardId, events?|resync?}  {type:'event', event}
+ * Client → server: {type:'subscribe', boardId, lastSeq}  {type:'unsubscribe'}  {type:'drag', cardId|null}  {type:'ping'}
+ * Server → client: {type:'subscribed', boardId, events?|resync?}  {type:'event', event}  {type:'notification', notification}
  *                  {type:'presence', boardId, users, dragging}  {type:'access-revoked', boardId}
  *                  {type:'pong'}  {type:'error', message}
  */
@@ -67,6 +67,8 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
         send(conn, reply);
         return broadcastPresence(boardId);
       }
+      case 'unsubscribe':
+        return leave(conn);
       case 'drag': {
         if (!conn.boardId) return;
         conn.dragging = Number.isInteger(msg.cardId) ? msg.cardId : null;
@@ -105,6 +107,13 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
     }
   }
 
+  /** Delivers notifications to every open tab of each recipient, whatever board they are on. */
+  function notifyUsers(notes) {
+    for (const { userId, notification } of notes) {
+      for (const c of conns) if (c.user.id === userId) send(c, { type: 'notification', notification });
+    }
+  }
+
   /**
    * Closes every connection of a user. 4401 = logged out (deactivated);
    * 4001 = permissions changed, the client reconnects with fresh ones.
@@ -128,5 +137,5 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
     conns.clear();
   }
 
-  return { handleConnection, publish, disconnectUser, close, size: () => conns.size };
+  return { handleConnection, publish, notifyUsers, disconnectUser, close, size: () => conns.size };
 }

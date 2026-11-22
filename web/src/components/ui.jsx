@@ -21,6 +21,14 @@ const paths = {
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3" /></>,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   alert: <><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.01" /></>,
+  bell: <><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 004 0" /></>,
+  chat: <path d="M4 5h16v11H9l-5 4z" />,
+  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></>,
+  unlock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 017.5-2" /></>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  filter: <path d="M4 5h16l-6 8v6l-4-2v-4z" />,
+  checkbox: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 12.5l3 3 5-6" /></>,
+  edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
 };
 
 export function Icon({ name, size, ...rest }) {

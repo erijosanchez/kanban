@@ -9,6 +9,7 @@ import { createService } from './service.js';
 import { createHub } from './realtime.js';
 import { HttpError, unauthorized, badRequest } from './errors.js';
 import { SESSION_DAYS } from './auth.js';
+import { createScheduler } from './scheduler.js';
 
 export const COOKIE = 'pista_sid';
 
@@ -23,13 +24,18 @@ export const COOKIE = 'pista_sid';
  */
 export async function buildApp({
   dbPath = ':memory:', logger = false, secureCookies = false, trustProxy = false, staticDir,
-  loginLimit = { max: 10, timeWindow: '15 minutes' }, heartbeatMs,
+  loginLimit = { max: 10, timeWindow: '15 minutes' }, heartbeatMs, timeZone = 'America/Lima', backup = null,
 } = {}) {
   const app = Fastify({ logger, trustProxy, bodyLimit: 256 * 1024 });
   const db = openDb(dbPath);
   let hub;
-  const service = createService(db, { onEvents: (events) => hub?.publish(events) });
+  const service = createService(db, {
+    timeZone,
+    onEvents: (events) => hub?.publish(events),
+    onNotifications: (notes) => hub?.notifyUsers(notes),
+  });
   hub = createHub({ service, heartbeatMs });
+  const scheduler = createScheduler({ service, db, log: app.log, timeZone, backup });
 
   // Only JSON bodies: blocks cross-site form/text posts (CSRF) on top of SameSite cookies.
   app.removeContentTypeParser('text/plain');
@@ -168,6 +174,29 @@ export async function buildApp({
       service.deleteCard(req.user, id(req.params.id));
       return { ok: true };
     });
+
+    // ---------- card detail: comments, checklist, watchers, history ----------
+    priv.get('/api/cards/:id/detail', async (req) => service.getCardDetail(req.user, id(req.params.id)));
+    priv.put('/api/cards/:id/watch', async (req) => service.setWatching(req.user, id(req.params.id), true));
+    priv.delete('/api/cards/:id/watch', async (req) => service.setWatching(req.user, id(req.params.id), false));
+
+    priv.post('/api/cards/:id/comments', async (req) => service.createComment(req.user, id(req.params.id), body(req)));
+    priv.patch('/api/comments/:id', async (req) => service.updateComment(req.user, id(req.params.id), body(req)));
+    priv.delete('/api/comments/:id', async (req) => {
+      service.deleteComment(req.user, id(req.params.id));
+      return { ok: true };
+    });
+
+    priv.post('/api/cards/:id/checklist', async (req) => service.addChecklistItem(req.user, id(req.params.id), body(req)));
+    priv.patch('/api/checklist/:id', async (req) => service.updateChecklistItem(req.user, id(req.params.id), body(req)));
+    priv.delete('/api/checklist/:id', async (req) => {
+      service.deleteChecklistItem(req.user, id(req.params.id));
+      return { ok: true };
+    });
+
+    // ---------- notifications ----------
+    priv.get('/api/notifications', async (req) => service.listNotifications(req.user));
+    priv.post('/api/notifications/read', async (req) => service.markNotificationsRead(req.user, body(req)));
   });
 
   // ---------- realtime ----------
@@ -201,9 +230,10 @@ export async function buildApp({
   }
 
   app.addHook('onClose', async () => {
+    scheduler.stop();
     hub.close();
     db.close();
   });
 
-  return { app, service, hub, db };
+  return { app, service, hub, db, scheduler };
 }

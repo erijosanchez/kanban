@@ -4,6 +4,7 @@ import {
   hashPassword, verifyPassword, newToken, hashToken, initialsFor, colorFor, SESSION_DAYS, INVITE_DAYS,
 } from './auth.js';
 import { badRequest, unauthorized, forbidden, notFound, conflict } from './errors.js';
+import { DEFAULT_PRIORITY_PCT, cardTiming, dateInZone, isWorkDay } from '../shared/sla.js';
 
 export const DEFAULT_COLUMNS = [
   { name: 'Backlog', countsAs: 'todo' },
@@ -54,9 +55,24 @@ const columnDto = (c) => ({
 });
 const typeDto = (t) => ({ id: t.id, name: t.name, color: t.color, position: t.position });
 const labelDto = (l) => ({ id: l.id, name: l.name, color: l.color });
-const boardDto = (b) => ({ id: b.id, name: b.name, prefix: b.prefix, archived: !!b.archived });
+const parseJson = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
+const boardDto = (b) => ({
+  id: b.id, name: b.name, prefix: b.prefix, archived: !!b.archived,
+  priorityPct: parseJson(b.priority_pct, DEFAULT_PRIORITY_PCT),
+  workDays: parseJson(b.work_days, [1, 2, 3, 4, 5]),
+  holidays: parseJson(b.holidays, []),
+});
+const commentDto = (c) => ({
+  id: c.id, cardId: c.card_id, userId: c.user_id, body: c.body, mentionIds: parseJson(c.mention_ids, []),
+  createdAt: c.created_at, editedAt: c.edited_at,
+});
+const checklistDto = (i) => ({ id: i.id, cardId: i.card_id, text: i.text, done: !!i.done, assigneeId: i.assignee_id, position: i.position });
+const notificationDto = (n) => ({
+  id: n.id, type: n.type, boardId: n.board_id, cardId: n.card_id, actorId: n.actor_id,
+  data: parseJson(n.data, {}), read: !!n.read_at, createdAt: n.created_at,
+});
 
-export function createService(db, { onEvents = () => {} } = {}) {
+export function createService(db, { onEvents = () => {}, onNotifications = () => {}, timeZone = 'America/Lima' } = {}) {
   const q = (sql) => db.prepare(sql);
 
   // ---------- events ----------
@@ -68,12 +84,61 @@ export function createService(db, { onEvents = () => {} } = {}) {
     pending.push({ seq: Number(lastInsertRowid), boardId, by: userId, type, data });
   }
 
-  /** Runs a mutation in a transaction and publishes its events after commit. */
+  /** Runs a mutation in a transaction and publishes its events and notifications after commit. */
   function mutate(fn) {
     const pending = [];
+    pending.notes = [];
     const result = tx(db, () => fn(pending));
     if (pending.length) onEvents(pending);
+    if (pending.notes.length) onNotifications(pending.notes);
     return result;
+  }
+
+  // ---------- notifications ----------
+  /**
+   * Stores a notification for each recipient (skipping the actor, inactive users and people
+   * without access) and queues it for live delivery. A dedupeKey makes it send at most once.
+   */
+  function notify(pending, recipientIds, { type, boardId, cardId = null, actorId = null, data = {}, dedupeKey = null }) {
+    const seen = new Set();
+    for (const userId of recipientIds) {
+      if (!userId || userId === actorId || seen.has(userId)) continue;
+      seen.add(userId);
+      const u = getUser(userId);
+      if (!u || !u.active || boardRole(userFull(u), boardId) === null) continue;
+      const res = q(`INSERT OR IGNORE INTO notifications (user_id, board_id, card_id, type, actor_id, data, dedupe_key)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(userId, boardId, cardId, type, actorId, JSON.stringify(data), dedupeKey);
+      if (res.changes) {
+        pending.notes.push({ userId, notification: notificationDto(q('SELECT * FROM notifications WHERE id = ?').get(Number(res.lastInsertRowid))) });
+      }
+    }
+  }
+
+  /** Common context stored with card notifications so the bell can render without extra queries. */
+  function cardNoteData(cardId, actorId, extra = {}) {
+    const c = q('SELECT c.title, c.number, b.prefix, b.name AS board_name, col.name AS column_name FROM cards c JOIN boards b ON b.id = c.board_id JOIN columns col ON col.id = c.column_id WHERE c.id = ?').get(cardId);
+    const actor = actorId ? getUser(actorId) : null;
+    return {
+      cardCode: `${c.prefix}-${c.number}`, cardTitle: c.title, boardName: c.board_name, columnName: c.column_name,
+      actorName: actor?.name ?? null, ...extra,
+    };
+  }
+
+  function listNotifications(user, { limit = 50 } = {}) {
+    const items = q('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(user.id, Math.min(limit, 200)).map(notificationDto);
+    const unread = q('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL').get(user.id).n;
+    return { items, unread };
+  }
+
+  function markNotificationsRead(user, { ids, all } = {}) {
+    const ts = now();
+    if (all) q('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(ts, user.id);
+    else if (Array.isArray(ids)) {
+      for (const id of ids.slice(0, 500)) {
+        if (Number.isInteger(id)) q('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(ts, id, user.id);
+      }
+    } else throw badRequest('Indica qué notificaciones marcar.');
+    return { unread: q('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL').get(user.id).n };
   }
 
   // ---------- users & auth ----------
@@ -260,11 +325,15 @@ export function createService(db, { onEvents = () => {} } = {}) {
 
   function cardDto(row, prefix) {
     const labelIds = q('SELECT label_id FROM card_labels WHERE card_id = ? ORDER BY label_id').all(row.id).map((r) => r.label_id);
+    const checklist = q('SELECT COUNT(*) total, COALESCE(SUM(done), 0) done FROM checklist_items WHERE card_id = ?').get(row.id);
     return {
       id: row.id, boardId: row.board_id, number: row.number, code: `${prefix}-${row.number}`,
       columnId: row.column_id, position: row.position, title: row.title, description: row.description,
       typeId: row.type_id, priority: row.priority, requesterId: row.requester_id, assigneeId: row.assignee_id,
       dueDate: row.due_date, enteredColumnAt: row.entered_column_at, version: row.version, labelIds,
+      blocked: !!row.blocked, blockedReason: row.blocked_reason,
+      commentCount: q('SELECT COUNT(*) n FROM comments WHERE card_id = ?').get(row.id).n,
+      checklistTotal: checklist.total, checklistDone: checklist.done,
       createdAt: row.created_at, updatedAt: row.updated_at,
     };
   }
@@ -290,7 +359,7 @@ export function createService(db, { onEvents = () => {} } = {}) {
 
   function listBoards(user) {
     const boards = user.role === 'admin'
-      ? q('SELECT b.*, NULL AS my_role FROM boards b ORDER BY b.archived, b.name COLLATE NOCASE').all()
+      ? q('SELECT b.*, m.role AS my_role FROM boards b LEFT JOIN board_members m ON m.board_id = b.id AND m.user_id = ? ORDER BY b.archived, b.name COLLATE NOCASE').all(user.id)
       : q('SELECT b.*, m.role AS my_role FROM boards b JOIN board_members m ON m.board_id = b.id AND m.user_id = ? ORDER BY b.archived, b.name COLLATE NOCASE').all(user.id);
     return boards.map((b) => {
       const counts = { todo: 0, doing: 0, done: 0 };
@@ -298,7 +367,7 @@ export function createService(db, { onEvents = () => {} } = {}) {
         counts[r.k] = r.n;
       }
       return {
-        ...boardDto(b), myRole: b.my_role ?? 'owner', counts,
+        ...boardDto(b), myRole: b.my_role ?? 'admin', counts,
         total: counts.todo + counts.doing + counts.done, members: membersOf(b.id),
       };
     });
@@ -337,12 +406,51 @@ export function createService(db, { onEvents = () => {} } = {}) {
     return getBoard(user, boardId);
   }
 
-  function updateBoard(user, boardId, { name, archived }) {
+  function validateCalendar({ priorityPct, workDays, holidays }) {
+    const out = {};
+    if (priorityPct !== undefined) {
+      if (!priorityPct || typeof priorityPct !== 'object') throw badRequest('Porcentajes de prioridad no válidos.');
+      out.priorityPct = {};
+      for (const p of PRIORITIES) {
+        const v = priorityPct[p] ?? 100;
+        if (!Number.isInteger(v) || v < 10 || v > 500) throw badRequest('Cada porcentaje debe estar entre 10 % y 500 %.');
+        out.priorityPct[p] = v;
+      }
+    }
+    if (workDays !== undefined) {
+      if (!Array.isArray(workDays) || !workDays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) {
+        throw badRequest('Días laborables no válidos.');
+      }
+      if (!workDays.length) throw badRequest('Elige al menos un día laborable.');
+      out.workDays = [...new Set(workDays)].sort();
+    }
+    if (holidays !== undefined) {
+      if (!Array.isArray(holidays) || holidays.length > 100) throw badRequest('Feriados no válidos.');
+      const seen = new Set();
+      out.holidays = holidays.map((h) => {
+        if (!h || !isDate(h.date)) throw badRequest('Cada feriado necesita una fecha válida.');
+        if (seen.has(h.date)) throw badRequest(`El feriado ${h.date} está repetido.`);
+        seen.add(h.date);
+        return { date: h.date, name: typeof h.name === 'string' ? h.name.trim().slice(0, 60) : '' };
+      }).sort((a, b) => (a.date < b.date ? -1 : 1));
+    }
+    return out;
+  }
+
+  function updateBoard(user, boardId, input) {
     requireBoard(user, boardId, 'owner');
+    const { name, archived } = input;
     const cleanName = cleanText(name, 'El nombre del tablero', { max: 80, required: false });
+    const cal = validateCalendar(input);
     mutate((pending) => {
-      q('UPDATE boards SET name = COALESCE(?, name), archived = COALESCE(?, archived) WHERE id = ?')
-        .run(cleanName ?? null, archived === undefined ? null : archived ? 1 : 0, boardId);
+      q(`UPDATE boards SET name = COALESCE(?, name), archived = COALESCE(?, archived), priority_pct = COALESCE(?, priority_pct),
+         work_days = COALESCE(?, work_days), holidays = COALESCE(?, holidays) WHERE id = ?`).run(
+        cleanName ?? null, archived === undefined ? null : archived ? 1 : 0,
+        cal.priorityPct ? JSON.stringify(cal.priorityPct) : null,
+        cal.workDays ? JSON.stringify(cal.workDays) : null,
+        cal.holidays ? JSON.stringify(cal.holidays) : null,
+        boardId,
+      );
       emitConfig(pending, boardId, user.id);
     });
     return configOf(boardId);
@@ -604,6 +712,15 @@ export function createService(db, { onEvents = () => {} } = {}) {
       }
       out.labelIds = ids;
     }
+    if (input.blocked !== undefined) {
+      if (typeof input.blocked !== 'boolean') throw badRequest('Valor de bloqueo no válido.');
+      out.blocked = input.blocked;
+    }
+    if (input.blockedReason !== undefined) {
+      if (typeof input.blockedReason !== 'string' || input.blockedReason.length > 300) throw badRequest('El motivo admite hasta 300 caracteres.');
+      out.blockedReason = input.blockedReason.trim();
+    }
+    if (out.blocked === true && !out.blockedReason) throw badRequest('Escribe el motivo del bloqueo.');
     return out;
   }
 
@@ -641,6 +758,9 @@ export function createService(db, { onEvents = () => {} } = {}) {
       if (fields.labelIds) setLabels(id, fields.labelIds);
       const card = loadCard(id);
       recordEvent(pending, boardId, user.id, 'card.created', { card }, id);
+      if (card.assigneeId) {
+        notify(pending, [card.assigneeId], { type: 'assigned', boardId, cardId: id, actorId: user.id, data: cardNoteData(id, user.id) });
+      }
       return card;
     });
   }
@@ -655,22 +775,44 @@ export function createService(db, { onEvents = () => {} } = {}) {
     const row = getCardRow(cardId);
     requireBoard(user, row.board_id, 'editor');
     const fields = validateCardFields(row.board_id, input, { partial: true });
+    if (fields.blocked === false) fields.blockedReason = '';
     return mutate((pending) => {
+      const before = loadCard(cardId);
       const map = {
         title: 'title', description: 'description', priority: 'priority', typeId: 'type_id',
         requesterId: 'requester_id', assigneeId: 'assignee_id', dueDate: 'due_date',
+        blocked: 'blocked', blockedReason: 'blocked_reason',
       };
       const sets = [];
       const values = [];
       for (const [k, col] of Object.entries(map)) {
-        if (fields[k] !== undefined) { sets.push(`${col} = ?`); values.push(fields[k]); }
+        if (fields[k] !== undefined) { sets.push(`${col} = ?`); values.push(k === 'blocked' ? (fields[k] ? 1 : 0) : fields[k]); }
       }
       sets.push('version = version + 1', 'updated_at = ?');
       values.push(now(), cardId);
       q(`UPDATE cards SET ${sets.join(', ')} WHERE id = ?`).run(...values);
       if (fields.labelIds) setLabels(cardId, fields.labelIds);
       const card = loadCard(cardId);
-      recordEvent(pending, row.board_id, user.id, 'card.updated', { card }, cardId);
+
+      // What changed, for the activity history.
+      const tracked = ['title', 'description', 'priority', 'typeId', 'requesterId', 'assigneeId', 'dueDate', 'blocked', 'blockedReason'];
+      const changes = tracked
+        .filter((k) => fields[k] !== undefined && before[k] !== card[k])
+        .map((k) => ({ field: k, from: k === 'description' ? undefined : before[k], to: k === 'description' ? undefined : card[k] }));
+      if (fields.labelIds && before.labelIds.join() !== card.labelIds.join()) {
+        changes.push({ field: 'labelIds', from: before.labelIds, to: card.labelIds });
+      }
+      recordEvent(pending, row.board_id, user.id, 'card.updated', { card, changes }, cardId);
+
+      if (card.assigneeId && card.assigneeId !== before.assigneeId) {
+        notify(pending, [card.assigneeId], { type: 'assigned', boardId: row.board_id, cardId, actorId: user.id, data: cardNoteData(cardId, user.id) });
+      }
+      if (card.blocked !== before.blocked) {
+        notify(pending, [card.requesterId, card.assigneeId, ...watchersOf(cardId)], {
+          type: card.blocked ? 'blocked' : 'unblocked', boardId: row.board_id, cardId, actorId: user.id,
+          data: cardNoteData(cardId, user.id, { reason: card.blockedReason }),
+        });
+      }
       return card;
     });
   }
@@ -704,6 +846,212 @@ export function createService(db, { onEvents = () => {} } = {}) {
     });
   }
 
+  // ---------- watchers ----------
+  const watchersOf = (cardId) => q('SELECT user_id FROM card_watchers WHERE card_id = ?').all(cardId).map((r) => r.user_id);
+  const addWatcher = (cardId, userId) => q('INSERT OR IGNORE INTO card_watchers (card_id, user_id) VALUES (?, ?)').run(cardId, userId);
+
+  function setWatching(user, cardId, watching) {
+    const row = getCardRow(cardId);
+    requireBoard(user, row.board_id);
+    if (watching) addWatcher(cardId, user.id);
+    else q('DELETE FROM card_watchers WHERE card_id = ? AND user_id = ?').run(cardId, user.id);
+    return { watcherIds: watchersOf(cardId) };
+  }
+
+  /** Re-broadcasts a card after a change that doesn't bump its version (counts, etc.). */
+  function touchCard(pending, boardId, userId, cardId) {
+    recordEvent(pending, boardId, userId, 'card.updated', { card: loadCard(cardId), changes: [] }, cardId);
+  }
+
+  // ---------- comments ----------
+  function createComment(user, cardId, { body, mentionIds = [] }) {
+    const row = getCardRow(cardId);
+    requireBoard(user, row.board_id, 'editor');
+    const text = cleanText(body, 'El comentario', { max: 5000 });
+    if (!Array.isArray(mentionIds)) throw badRequest('Menciones no válidas.');
+    // Only people with access whose @Name actually appears in the text.
+    const mentions = [...new Set(mentionIds)].filter((id) => {
+      if (!Number.isInteger(id) || !canBeOnBoard(id, row.board_id)) return false;
+      return text.includes(`@${getUser(id).name}`);
+    });
+    return mutate((pending) => {
+      const id = Number(q('INSERT INTO comments (card_id, user_id, body, mention_ids, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(cardId, user.id, text, JSON.stringify(mentions), now()).lastInsertRowid);
+      addWatcher(cardId, user.id);
+      const comment = commentDto(q('SELECT * FROM comments WHERE id = ?').get(id));
+      recordEvent(pending, row.board_id, user.id, 'comment.created', { cardId, comment }, cardId);
+      touchCard(pending, row.board_id, user.id, cardId);
+
+      const excerpt = text.length > 140 ? `${text.slice(0, 140)}…` : text;
+      const data = cardNoteData(cardId, user.id, { excerpt });
+      notify(pending, mentions, { type: 'mention', boardId: row.board_id, cardId, actorId: user.id, data });
+      const others = [row.requester_id, row.assignee_id, ...watchersOf(cardId)].filter((u) => !mentions.includes(u));
+      notify(pending, others, { type: 'comment', boardId: row.board_id, cardId, actorId: user.id, data });
+      return comment;
+    });
+  }
+
+  function getComment(commentId) {
+    const c = q('SELECT c.*, k.board_id FROM comments c JOIN cards k ON k.id = c.card_id WHERE c.id = ?').get(commentId);
+    if (!c) throw notFound('No se encontró el comentario.');
+    return c;
+  }
+
+  function updateComment(user, commentId, { body }) {
+    const c = getComment(commentId);
+    requireBoard(user, c.board_id, 'editor');
+    if (c.user_id !== user.id) throw forbidden('Solo quien escribió el comentario puede editarlo.');
+    const text = cleanText(body, 'El comentario', { max: 5000 });
+    return mutate((pending) => {
+      q('UPDATE comments SET body = ?, edited_at = ? WHERE id = ?').run(text, now(), commentId);
+      const comment = commentDto(q('SELECT * FROM comments WHERE id = ?').get(commentId));
+      recordEvent(pending, c.board_id, user.id, 'comment.updated', { cardId: c.card_id, comment }, c.card_id);
+      return comment;
+    });
+  }
+
+  function deleteComment(user, commentId) {
+    const c = getComment(commentId);
+    const role = requireBoard(user, c.board_id, 'editor');
+    if (c.user_id !== user.id && role !== 'owner') throw forbidden('Solo quien escribió el comentario o el dueño del tablero puede borrarlo.');
+    mutate((pending) => {
+      q('DELETE FROM comments WHERE id = ?').run(commentId);
+      recordEvent(pending, c.board_id, user.id, 'comment.deleted', { cardId: c.card_id, id: commentId }, c.card_id);
+      touchCard(pending, c.board_id, user.id, c.card_id);
+    });
+  }
+
+  // ---------- checklist ----------
+  function getChecklistItem(itemId) {
+    const i = q('SELECT i.*, k.board_id FROM checklist_items i JOIN cards k ON k.id = i.card_id WHERE i.id = ?').get(itemId);
+    if (!i) throw notFound('No se encontró el paso.');
+    return i;
+  }
+
+  function checkAssignee(assigneeId, boardId) {
+    if (assigneeId !== undefined && assigneeId !== null && !canBeOnBoard(assigneeId, boardId)) {
+      throw badRequest('El responsable del paso debe tener acceso al tablero.');
+    }
+  }
+
+  function addChecklistItem(user, cardId, { text, assigneeId = null }) {
+    const row = getCardRow(cardId);
+    requireBoard(user, row.board_id, 'editor');
+    const t = cleanText(text, 'El paso', { max: 300 });
+    checkAssignee(assigneeId, row.board_id);
+    if (q('SELECT COUNT(*) n FROM checklist_items WHERE card_id = ?').get(cardId).n >= 100) throw badRequest('Una tarjeta admite hasta 100 pasos.');
+    return mutate((pending) => {
+      const last = q('SELECT position FROM checklist_items WHERE card_id = ? ORDER BY position DESC LIMIT 1').get(cardId)?.position ?? null;
+      const id = Number(q('INSERT INTO checklist_items (card_id, text, assignee_id, position) VALUES (?, ?, ?, ?)')
+        .run(cardId, t, assigneeId, generateKeyBetween(last, null)).lastInsertRowid);
+      recordEvent(pending, row.board_id, user.id, 'checklist.changed', { cardId, action: 'added', text: t }, cardId);
+      touchCard(pending, row.board_id, user.id, cardId);
+      return checklistDto(q('SELECT * FROM checklist_items WHERE id = ?').get(id));
+    });
+  }
+
+  function updateChecklistItem(user, itemId, input) {
+    const item = getChecklistItem(itemId);
+    requireBoard(user, item.board_id, 'editor');
+    const t = cleanText(input.text, 'El paso', { max: 300, required: false });
+    if (input.done !== undefined && typeof input.done !== 'boolean') throw badRequest('Valor no válido.');
+    checkAssignee(input.assigneeId, item.board_id);
+    return mutate((pending) => {
+      let position = item.position;
+      if (input.index !== undefined) {
+        if (!Number.isInteger(input.index)) throw badRequest('Posición no válida.');
+        const others = q('SELECT id, position FROM checklist_items WHERE card_id = ? AND id != ? ORDER BY position').all(item.card_id, itemId);
+        position = positionAtIndex(others, input.index);
+      }
+      q('UPDATE checklist_items SET text = ?, done = ?, assignee_id = ?, position = ? WHERE id = ?').run(
+        t ?? item.text, input.done === undefined ? item.done : input.done ? 1 : 0,
+        input.assigneeId === undefined ? item.assignee_id : input.assigneeId, position, itemId,
+      );
+      const action = input.done === true && !item.done ? 'done' : input.done === false && item.done ? 'undone' : 'edited';
+      recordEvent(pending, item.board_id, user.id, 'checklist.changed', { cardId: item.card_id, action, text: t ?? item.text }, item.card_id);
+      touchCard(pending, item.board_id, user.id, item.card_id);
+      return checklistDto(q('SELECT * FROM checklist_items WHERE id = ?').get(itemId));
+    });
+  }
+
+  function deleteChecklistItem(user, itemId) {
+    const item = getChecklistItem(itemId);
+    requireBoard(user, item.board_id, 'editor');
+    mutate((pending) => {
+      q('DELETE FROM checklist_items WHERE id = ?').run(itemId);
+      recordEvent(pending, item.board_id, user.id, 'checklist.changed', { cardId: item.card_id, action: 'removed', text: item.text }, item.card_id);
+      touchCard(pending, item.board_id, user.id, item.card_id);
+    });
+  }
+
+  // ---------- card detail & history ----------
+  function historyOf(cardId) {
+    const rows = q(`SELECT seq, user_id, type, payload, created_at FROM activity
+      WHERE card_id = ? AND type IN ('card.created','card.updated','card.moved','checklist.changed') ORDER BY seq`).all(cardId);
+    const out = [];
+    for (const r of rows) {
+      const { data } = JSON.parse(r.payload);
+      const base = { seq: r.seq, type: r.type, by: r.user_id, at: r.created_at };
+      if (r.type === 'card.updated') {
+        if (data.changes?.length) out.push({ ...base, changes: data.changes });
+      } else if (r.type === 'card.moved') {
+        if (data.fromColumnId !== data.card.columnId) out.push({ ...base, fromColumnId: data.fromColumnId, toColumnId: data.card.columnId });
+      } else if (r.type === 'checklist.changed') {
+        out.push({ ...base, action: data.action, text: data.text });
+      } else {
+        out.push(base);
+      }
+    }
+    return out;
+  }
+
+  function getCardDetail(user, cardId) {
+    const row = getCardRow(cardId);
+    requireBoard(user, row.board_id);
+    return {
+      card: loadCard(cardId),
+      checklist: q('SELECT * FROM checklist_items WHERE card_id = ? ORDER BY position').all(cardId).map(checklistDto),
+      comments: q('SELECT * FROM comments WHERE card_id = ? ORDER BY id').all(cardId).map(commentDto),
+      watcherIds: watchersOf(cardId),
+      history: historyOf(cardId),
+    };
+  }
+
+  // ---------- expected-time alerts ----------
+  /**
+   * Sends "por vencer" and "atrasada" alerts. Safe to run often: each alert is stored with a
+   * dedupe key (once per column stay for "por vencer", once per day for "atrasada").
+   */
+  function runSlaCheck(at = new Date()) {
+    const today = dateInZone(at, timeZone);
+    let sent = 0;
+    mutate((pending) => {
+      for (const b of q('SELECT * FROM boards WHERE archived = 0').all()) {
+        const board = boardDto(b);
+        if (!isWorkDay(today, { workDays: board.workDays, holidays: board.holidays.map((h) => h.date) })) continue;
+        const columns = new Map(columnsOf(b.id).map((c) => [c.id, c]));
+        for (const r of q('SELECT * FROM cards WHERE board_id = ?').all(b.id)) {
+          const card = cardDto(r, b.prefix);
+          const t = cardTiming(card, columns.get(card.columnId), board, today, timeZone);
+          if (!t.status || t.status === 'ok') continue;
+          const reason = t.due === t.status ? 'due' : 'sla';
+          const late = t.status === 'late';
+          const key = late
+            ? `late:${card.id}:${reason === 'due' ? card.dueDate : card.enteredColumnAt}:${today}`
+            : `warn:${card.id}:${reason === 'due' ? card.dueDate : card.enteredColumnAt}`;
+          const recipients = late ? [card.assigneeId, card.requesterId] : [card.assigneeId ?? card.requesterId];
+          const before = pending.notes.length;
+          notify(pending, recipients, {
+            type: late ? 'late' : 'due_soon', boardId: b.id, cardId: card.id, dedupeKey: key,
+            data: cardNoteData(card.id, null, { reason, days: t.days, expected: t.expected, dueDate: card.dueDate }),
+          });
+          sent += pending.notes.length - before;
+        }
+      }
+    });
+    return sent;
+  }
+
   /** Events after `seq` for reconnecting clients; null when too many (client should reload). */
   function eventsSince(user, boardId, seq) {
     requireBoard(user, boardId);
@@ -725,6 +1073,9 @@ export function createService(db, { onEvents = () => {} } = {}) {
     createType, updateType, deleteType, createLabel, updateLabel, deleteLabel,
     setMember, removeMember,
     createCard, updateCard, moveCard, deleteCard,
+    getCardDetail, setWatching, createComment, updateComment, deleteComment,
+    addChecklistItem, updateChecklistItem, deleteChecklistItem,
+    listNotifications, markNotificationsRead, runSlaCheck,
     eventsSince,
   };
 }

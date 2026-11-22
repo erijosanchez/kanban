@@ -6,8 +6,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
 const production = env.NODE_ENV === 'production';
 
-const { app } = await buildApp({
-  dbPath: env.DB_PATH || resolve(root, 'data/pista.db'),
+const dbPath = env.DB_PATH || resolve(root, 'data/pista.db');
+const { app, scheduler } = await buildApp({
+  dbPath,
+  timeZone: env.TIME_ZONE || 'America/Lima',
+  backup: env.BACKUP_DIR === 'off' ? null : {
+    dir: env.BACKUP_DIR || resolve(dirname(dbPath), 'backups'),
+    keep: Number(env.BACKUP_KEEP || 30),
+    hour: Number(env.BACKUP_HOUR || 3),
+  },
   staticDir: env.STATIC_DIR || resolve(root, 'dist'),
   logger: { level: env.LOG_LEVEL || (production ? 'info' : 'warn') },
   secureCookies: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : production,
@@ -26,4 +33,5 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 await app.listen({ port, host });
+if (env.SCHEDULER !== 'off') scheduler.start();
 console.log(`Pista escuchando en http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);

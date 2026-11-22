@@ -104,11 +104,68 @@ CREATE TABLE IF NOT EXISTS activity (
 CREATE INDEX IF NOT EXISTS activity_by_board ON activity(board_id, seq);
 `;
 
+/** Fase 2: checklist, comentarios, observadores, bloqueo, calendario, notificaciones. */
+const V2 = `
+ALTER TABLE cards ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE cards ADD COLUMN blocked_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE boards ADD COLUMN priority_pct TEXT NOT NULL DEFAULT '{"urgent":50,"high":100,"medium":100,"low":100}';
+ALTER TABLE boards ADD COLUMN work_days TEXT NOT NULL DEFAULT '[1,2,3,4,5]';
+ALTER TABLE boards ADD COLUMN holidays TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE checklist_items (
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  position TEXT NOT NULL
+);
+CREATE INDEX checklist_by_card ON checklist_items(card_id, position);
+CREATE TABLE comments (
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  body TEXT NOT NULL,
+  mention_ids TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  edited_at TEXT
+);
+CREATE INDEX comments_by_card ON comments(card_id, id);
+CREATE TABLE card_watchers (
+  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (card_id, user_id)
+);
+CREATE TABLE notifications (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  board_id INTEGER REFERENCES boards(id) ON DELETE CASCADE,
+  card_id INTEGER REFERENCES cards(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  data TEXT NOT NULL DEFAULT '{}',
+  dedupe_key TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX notifications_by_user ON notifications(user_id, id);
+CREATE UNIQUE INDEX notifications_dedupe ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX activity_by_card ON activity(card_id, seq);
+`;
+
+/** Ordered migrations; PRAGMA user_version records how many ran. */
+export const MIGRATIONS = [SCHEMA, V2];
+
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  db.exec(SCHEMA);
+  const current = db.prepare('PRAGMA user_version').get().user_version;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    tx(db, () => {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
   return db;
 }
 

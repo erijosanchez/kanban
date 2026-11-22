@@ -1,4 +1,4 @@
-# Production on a VPS: `DOMAIN=pista.tudominio.com docker compose up -d`
+# Production on a VPS: `DOMAIN=pista.tudominio.com docker compose up -d --build`
 # Caddy obtains the HTTPS certificate automatically (ports 80 and 443 must be open).
 services:
   app:
@@ -9,8 +9,12 @@ services:
       NODE_ENV: production
       TRUST_PROXY: "true"
       COOKIE_SECURE: "true"
+      TIME_ZONE: ${TIME_ZONE:-America/Lima}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP: ${BACKUP_KEEP:-30}
     volumes:
       - pista-data:/data
+      - ./backups:/backups
     expose:
       - "3000"
 
@@ -28,6 +32,18 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+
+  # Optional off-server copy of the daily backups (encrypted with an rclone "crypt" remote).
+  # Enable with: docker compose --profile offsite up -d   (see README: "Copia fuera del VPS")
+  offsite:
+    image: rclone/rclone:1.68
+    profiles: [offsite]
+    restart: unless-stopped
+    volumes:
+      - ./backups:/backups:ro
+      - ./rclone.conf:/config/rclone/rclone.conf:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do rclone copy /backups pista-cifrado: --max-age 72h && echo copia-ok; sleep 21600; done"]
 
 volumes:
   pista-data:

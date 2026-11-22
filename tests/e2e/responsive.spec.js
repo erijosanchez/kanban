@@ -19,6 +19,14 @@ test('works on a phone: no sideways page scroll, columns swipe, move via the car
   const vw = await page.evaluate(() => window.innerWidth);
   expect(colWidth).toBeGreaterThan(vw * 0.7);
 
+  // Filters fold into one button so the board starts higher up.
+  await expect(page.locator('#board-search')).toBeHidden();
+  await page.getByTestId('filters-toggle').tap();
+  await expect(page.locator('#board-search')).toBeVisible();
+  await page.getByTestId('filters-toggle').tap();
+  const top = await column(page, 'Backlog').evaluate((el) => el.getBoundingClientRect().top);
+  expect(top).toBeLessThan(220);
+
   await cardIn(page, 'Backlog', 'Desde el celular').tap();
   await page.locator('#card-column').selectOption({ label: 'In Progress' });
   await page.getByRole('button', { name: 'Guardar' }).click();
