@@ -163,8 +163,31 @@ CREATE TABLE board_templates (
 );
 `;
 
+/** Fase 4: imágenes en comentarios, cierre de sesión por inactividad, avatares en tonos del nuevo estilo. */
+const V4 = `
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET last_seen_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+CREATE TABLE attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  file_key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX attachments_by_comment ON attachments(comment_id);
+CREATE INDEX attachments_pending ON attachments(created_at) WHERE comment_id IS NULL;
+UPDATE users SET color = CASE color
+  WHEN '#2F4FE0' THEN '#3E4C6B' WHEN '#B0459E' THEN '#5E4170' WHEN '#16794A' THEN '#2E5E4E' WHEN '#B4561B' THEN '#87561A'
+  WHEN '#C2306A' THEN '#9A3B22' WHEN '#3F5866' THEN '#6B4E3D' WHEN '#0E7C99' THEN '#25606E' WHEN '#7A5AF8' THEN '#4F5E2A'
+  ELSE color END;
+`;
+
 /** Ordered migrations; PRAGMA user_version records how many ran. */
-export const MIGRATIONS = [SCHEMA, V2, V3];
+export const MIGRATIONS = [SCHEMA, V2, V3, V4];
 
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });

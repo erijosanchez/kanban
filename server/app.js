@@ -3,13 +3,14 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import { existsSync } from 'node:fs';
+import { existsSync, createReadStream } from 'node:fs';
 import { openDb } from './db.js';
 import { createService } from './service.js';
 import { createHub } from './realtime.js';
 import { HttpError, unauthorized, badRequest } from './errors.js';
-import { SESSION_DAYS } from './auth.js';
+import { SESSION_DAYS, hashToken } from './auth.js';
 import { createScheduler } from './scheduler.js';
+import { createFileStore, MAX_IMAGE_BYTES } from './files.js';
 
 export const COOKIE = 'pista_sid';
 
@@ -21,24 +22,35 @@ export const COOKIE = 'pista_sid';
  * @param {boolean} [opts.trustProxy] trust X-Forwarded-* (behind Caddy)
  * @param {string} [opts.staticDir] built web app to serve
  * @param {object} [opts.loginLimit] {max, timeWindow} for login attempts
+ * @param {string} [opts.uploadsDir] where uploaded images are stored (none = uploads disabled)
+ * @param {number} [opts.sessionIdleMinutes] sign out after this long without activity (0 = never)
  */
 export async function buildApp({
   dbPath = ':memory:', logger = false, secureCookies = false, trustProxy = false, staticDir,
   loginLimit = { max: 10, timeWindow: '15 minutes' }, heartbeatMs, timeZone = 'America/Lima', backup = null,
+  uploadsDir = null, sessionIdleMinutes = 30,
 } = {}) {
   const app = Fastify({ logger, trustProxy, bodyLimit: 256 * 1024 });
   const db = openDb(dbPath);
+  const files = uploadsDir ? createFileStore(uploadsDir) : null;
+  // The server allows one extra minute so a tab that pinged just before the limit isn't cut short.
+  const idleMs = sessionIdleMinutes > 0 ? sessionIdleMinutes * 60_000 : 0;
   let hub;
   const service = createService(db, {
-    timeZone,
+    timeZone, files, idleMs: idleMs ? idleMs + 60_000 : 0,
     onEvents: (events) => hub?.publish(events),
     onNotifications: (notes) => hub?.notifyUsers(notes),
   });
   hub = createHub({ service, heartbeatMs });
-  const scheduler = createScheduler({ service, db, log: app.log, timeZone, backup });
+  const scheduler = createScheduler({
+    service, db, log: app.log, timeZone, backup, uploadsDir,
+    onExpiredSessions: (sessions) => hub.disconnectSessions(sessions.map((x) => x.tokenHash)),
+  });
 
   // Only JSON bodies: blocks cross-site form/text posts (CSRF) on top of SameSite cookies.
   app.removeContentTypeParser('text/plain');
+  // Raw image uploads (the browser sends the file itself as the body).
+  app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES }, (req, payload, done) => done(null, payload));
 
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
@@ -53,7 +65,10 @@ export async function buildApp({
   const auth = async (req) => {
     req.user = service.userFromSession(req.cookies[COOKIE]);
     if (!req.user) throw unauthorized();
+    // Changes count as activity; reads (and live updates) don't, so an untouched tab still times out.
+    if (req.method !== 'GET') service.touchSession(req.cookies[COOKIE]);
   };
+  const sessionInfo = { idleMinutes: sessionIdleMinutes };
 
   const id = (v) => {
     const n = Number(v);
@@ -65,6 +80,12 @@ export async function buildApp({
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) {
       return reply.status(err.status).send({ error: err.message, code: err.code });
+    }
+    if (err.statusCode === 413) {
+      return reply.status(413).send({ error: 'La imagen pesa más de 5 MB.', code: 'too_large' });
+    }
+    if (err.statusCode === 415) {
+      return reply.status(415).send({ error: 'Solo se aceptan imágenes PNG, JPG, WEBP o GIF.', code: 'bad_type' });
     }
     if (err.statusCode === 429) {
       return reply.status(429).send({ error: 'Demasiados intentos. Espera unos minutos y vuelve a intentar.', code: 'rate_limited' });
@@ -85,14 +106,14 @@ export async function buildApp({
   app.post('/api/setup', { config: { rateLimit: loginLimit } }, async (req, reply) => {
     const { token, user } = await service.setup(body(req));
     setSession(reply, token);
-    return { user };
+    return { user, session: sessionInfo };
   });
 
   app.post('/api/auth/login', { config: { rateLimit: loginLimit } }, async (req, reply) => {
     const { email, password } = body(req);
     const { token, user } = await service.login(email, password);
     setSession(reply, token);
-    return { user };
+    return { user, session: sessionInfo };
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
@@ -101,7 +122,9 @@ export async function buildApp({
     return { ok: true };
   });
 
-  app.get('/api/auth/me', { preHandler: auth }, async (req) => ({ user: req.user }));
+  app.get('/api/auth/me', { preHandler: auth }, async (req) => ({ user: req.user, session: sessionInfo }));
+  // The open tab reports that someone is using it (clicks, keys, scroll), which keeps the session alive.
+  app.post('/api/auth/activity', { preHandler: auth }, async () => ({ ok: true }));
 
   // ---------- invitations ----------
   app.get('/api/invitations/:token', async (req) => service.getInvitation(req.params.token));
@@ -109,7 +132,7 @@ export async function buildApp({
   app.post('/api/invitations/:token/accept', { config: { rateLimit: loginLimit } }, async (req, reply) => {
     const { token, user } = await service.acceptInvitation(req.params.token, body(req));
     setSession(reply, token);
-    return { user };
+    return { user, session: sessionInfo };
   });
 
   app.register(async (priv) => {
@@ -187,6 +210,27 @@ export async function buildApp({
       return { ok: true };
     });
 
+    priv.post('/api/cards/:id/attachments', async (req) => {
+      if (!Buffer.isBuffer(req.body)) throw badRequest('Solo se aceptan imágenes PNG, JPG, WEBP o GIF.', 'bad_type');
+      return service.uploadAttachment(req.user, id(req.params.id), { buffer: req.body, name: req.query.name });
+    });
+    priv.delete('/api/attachments/:id', async (req) => {
+      service.deletePendingAttachment(req.user, id(req.params.id));
+      return { ok: true };
+    });
+    priv.get('/api/files/:id', async (req, reply) => {
+      const file = service.getAttachmentFile(req.user, id(req.params.id));
+      const disposition = req.query.download ? 'attachment' : 'inline';
+      reply
+        .type(file.mime)
+        .header('Content-Length', file.size)
+        .header('Cache-Control', 'private, max-age=31536000, immutable')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Security-Policy', "default-src 'none'; sandbox")
+        .header('Content-Disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+      return reply.send(createReadStream(file.path));
+    });
+
     priv.post('/api/cards/:id/checklist', async (req) => service.addChecklistItem(req.user, id(req.params.id), body(req)));
     priv.patch('/api/checklist/:id', async (req) => service.updateChecklistItem(req.user, id(req.params.id), body(req)));
     priv.delete('/api/checklist/:id', async (req) => {
@@ -219,12 +263,13 @@ export async function buildApp({
         return;
       }
     }
-    const user = service.userFromSession(req.cookies[COOKIE]);
+    const token = req.cookies[COOKIE];
+    const user = service.userFromSession(token);
     if (!user) {
       socket.close(4401, 'unauthorized');
       return;
     }
-    hub.handleConnection(socket, user);
+    hub.handleConnection(socket, user, hashToken(token));
   });
 
   // ---------- web app ----------
@@ -245,5 +290,5 @@ export async function buildApp({
     db.close();
   });
 
-  return { app, service, hub, db, scheduler };
+  return { app, service, hub, db, scheduler, files };
 }

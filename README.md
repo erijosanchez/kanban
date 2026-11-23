@@ -6,6 +6,7 @@ Tablero Kanban en tiempo real para seguir el desarrollo de las apps del equipo. 
 - **Fase 1:** login con invitaciones, tableros y columnas configurables, tarjetas con tipo, prioridad, etiquetas, solicitante y responsable, y arrastrar y soltar en vivo con presencia.
 - **Fase 2:** checklist, comentarios con @menciones, observadores, bloqueo con motivo, historial de actividad, tiempos esperados (días hábiles, prioridad, feriados), notificaciones en vivo y respaldo diario automático.
 - **Fase 3:** vista móvil (pestañas por columna y "Mover a…"), filtros por responsable y etiqueta que se recuerdan, atajos de teclado para moverse y mover tarjetas, métricas (WIP, throughput, lead y cycle time, terminadas por semana, dónde esperan las tarjetas) y plantillas de tablero.
+- **Fase 4:** nuevo estilo visual ("hoja de tiempos": carriles numerados, tinta grafito y acento verde bosque, modo oscuro propio), imágenes en los comentarios (pegar, arrastrar o adjuntar, con visor a pantalla completa) y cierre de sesión tras 30 minutos sin actividad.
 
 ## Requisitos
 
@@ -49,8 +50,9 @@ Qué cubren:
 | `tests/server/realtime` | WebSocket: autenticación, origen, salas por tablero, presencia, quién arrastra qué, reconexión con eventos perdidos, expulsión al quitar acceso |
 | `tests/server/phase2` | Migraciones, calendario, bloqueo, historial, checklist, comentarios y menciones, observadores, notificaciones, alertas de tiempo, respaldos |
 | `tests/server/phase3` | Plantillas, métricas (WIP, throughput, lead/cycle time, semanas, espera por columna), servir la app tras recompilar |
-| `tests/web` | Estado del tablero en el cliente, cálculo de días hábiles y tiempos, textos de notificaciones e historial, menciones |
-| `tests/e2e` | Flujos completos en Chromium: login, invitación, tablero, tarjetas, arrastrar, filtros, teclado, dos personas en vivo, reconexión, lector, configuración, WIP, celular, comentarios y menciones en vivo, checklist, bloqueo, historial, tiempos, calendario, atajos, "Mover a…", filtros, métricas, plantillas, pestañas en el celular |
+| `tests/server/phase4` | Imágenes: tipo real por bytes (sin SVG), límites, permisos, imágenes pendientes, borrado, limpieza y respaldo; inactividad: límite, qué cuenta como actividad, cierre de conexiones en vivo; migración v4 |
+| `tests/web` | Estado del tablero en el cliente, cálculo de días hábiles y tiempos, textos de notificaciones e historial, menciones, aviso y cierre por inactividad entre pestañas, reglas de imágenes |
+| `tests/e2e` | Flujos completos en Chromium: login, invitación, tablero, tarjetas, arrastrar, filtros, teclado, dos personas en vivo, reconexión, lector, configuración, WIP, celular, comentarios y menciones en vivo, checklist, bloqueo, historial, tiempos, calendario, atajos, "Mover a…", filtros, métricas, plantillas, pestañas en el celular, imágenes en comentarios (adjuntar, soltar, quitar, visor, en vivo), aviso y cierre por inactividad con regreso a la misma página |
 
 ## Uso rápido
 
@@ -81,7 +83,7 @@ Ambas se miden en días calendario, sobre las tarjetas terminadas en los último
 
 3. Abre `https://pista.tudominio.com` y crea la cuenta de administrador.
 
-Caddy obtiene y renueva el certificado HTTPS solo. La base de datos vive en el volumen `pista-data`.
+Caddy obtiene y renueva el certificado HTTPS solo. La base de datos y las imágenes (`/data/uploads`) viven en el volumen `pista-data`.
 
 Para actualizar:
 
@@ -89,7 +91,7 @@ Para actualizar:
 git pull && DOMAIN=pista.tudominio.com docker compose up -d --build
 ```
 
-**Respaldos:** cada día, a partir de `BACKUP_HOUR`, se guarda una copia en `./backups/pista-AAAA-MM-DD.db` y se conservan las últimas `BACKUP_KEEP`. Para restaurar, detén la app y copia el respaldo como `pista.db` dentro del volumen `pista-data`.
+**Respaldos:** cada día, a partir de `BACKUP_HOUR`, se guarda una copia en `./backups/pista-AAAA-MM-DD.db` y se conservan las últimas `BACKUP_KEEP`. Las imágenes nuevas se copian cada 15 minutos a `./backups/uploads/` (nunca cambian, así que basta con copiar las nuevas). Para restaurar, detén la app, copia el respaldo como `pista.db` dentro del volumen `pista-data` y la carpeta `backups/uploads` como `uploads`.
 
 ### Copia fuera del VPS (recomendado)
 
@@ -117,6 +119,8 @@ docker compose cp app:/data/respaldo.db ./respaldo-$(date +%F).db
 | `BACKUP_DIR` | `data/backups` | Carpeta de respaldos (`off` los desactiva) |
 | `BACKUP_HOUR` | `3` | Hora local desde la que se hace el respaldo del día |
 | `BACKUP_KEEP` | `30` | Cuántos respaldos diarios conservar |
+| `UPLOADS_DIR` | `data/uploads` (junto a la base) | Carpeta de las imágenes de los comentarios |
+| `SESSION_IDLE_MINUTES` | `30` | Cierra la sesión tras este tiempo sin actividad (`0` lo desactiva). Las sesiones duran como máximo 30 días |
 | `SCHEDULER` | — | `off` desactiva alertas automáticas y respaldos |
 | `LOGIN_MAX_ATTEMPTS` | `10` | Intentos de login por IP cada 15 minutos |
 | `LOG_LEVEL` | `info` en producción | `warn`, `info`, `debug` |
@@ -129,6 +133,9 @@ docker compose cp app:/data/respaldo.db ./respaldo-$(date +%F).db
 - **Tiempos** ([shared/sla.js](shared/sla.js)): el mismo cálculo corre en el navegador (colores de las tarjetas) y en el servidor (alertas), así nunca se contradicen. Las alertas "por vencer" y "atrasada" se revisan cada 15 minutos entre 8:00 y 19:00, en días laborables de cada tablero, y no se repiten gracias a una clave única por alerta.
 - **Migraciones:** la base guarda su versión en `PRAGMA user_version` y se actualiza sola al arrancar.
 - **Orden de tarjetas:** índices fraccionarios, así que mover una tarjeta actualiza una sola fila.
+- **Imágenes** ([files.js](server/files.js)): el navegador sube el archivo tal cual (las fotos grandes se reducen antes a 2560 px en WEBP). El servidor revisa el tipo real por sus primeros bytes (PNG, JPG, WEBP o GIF; nunca SVG), lo guarda con un nombre aleatorio y solo lo entrega a quien puede ver el tablero, con `nosniff` y una política que impide ejecutar nada. Las imágenes adjuntadas y no enviadas se borran a las 24 horas.
+- **Inactividad** ([idle.js](web/src/lib/idle.js)): cuentan como actividad los clics, el teclado, el desplazamiento y los toques en cualquier pestaña abierta; solo mirar no cuenta. La pestaña avisa al servidor como mucho cada 30 segundos. El servidor también cierra la sesión (con un minuto de margen) y corta su conexión en vivo, aunque la pestaña esté cerrada. Dos minutos antes aparece un aviso con "Seguir conectado"; al volver a entrar, regresas a la misma página.
+- **Diseño:** el sistema visual está descrito en [.superdesign/design-system.md](.superdesign/design-system.md) (Archivo, Archivo Narrow e IBM Plex Mono; contraste AA en claro y oscuro).
 
 ### Diferencias con el documento de diseño
 

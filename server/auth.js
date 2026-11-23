@@ -27,7 +27,8 @@ export async function verifyPassword(password, stored) {
 export const newToken = () => randomBytes(32).toString('base64url');
 export const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
-const PALETTE = ['#2F4FE0', '#B0459E', '#16794A', '#B4561B', '#C2306A', '#3F5866', '#0E7C99', '#7A5AF8'];
+// Avatar colors: muted, earthy tones that sit with the forest-green UI (white initials pass AA on all).
+const PALETTE = ['#3E4C6B', '#5E4170', '#2E5E4E', '#87561A', '#9A3B22', '#6B4E3D', '#25606E', '#4F5E2A'];
 
 export function initialsFor(name) {
   const words = name.trim().split(/\s+/).filter(Boolean);

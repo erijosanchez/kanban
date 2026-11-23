@@ -9,6 +9,8 @@ const production = env.NODE_ENV === 'production';
 const dbPath = env.DB_PATH || resolve(root, 'data/pista.db');
 const { app, scheduler } = await buildApp({
   dbPath,
+  uploadsDir: env.UPLOADS_DIR || resolve(dirname(dbPath), 'uploads'),
+  sessionIdleMinutes: Number(env.SESSION_IDLE_MINUTES ?? 30),
   timeZone: env.TIME_ZONE || 'America/Lima',
   backup: env.BACKUP_DIR === 'off' ? null : {
     dir: env.BACKUP_DIR || resolve(dirname(dbPath), 'backups'),

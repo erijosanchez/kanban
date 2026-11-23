@@ -5,6 +5,68 @@ import { describeHistory, timeAgo, splitMentions, mentionQuery, groupHistory, de
 import { cardTiming } from '../../../shared/sla.js';
 import { me, toast } from '../store.js';
 import { Icon, Overlay, FormError, Avatar, PRIORITY, PriorityIcon } from './ui.jsx';
+import { imageFiles, rejectReason, prepareImage, formatBytes, MAX_PER_COMMENT, ACCEPTED } from '../lib/images.js';
+
+let tempId = 1;
+
+/**
+ * Images waiting in the composer: each uploads as soon as it is added (with progress) and
+ * can be removed before sending. Unsent uploads are deleted when the composer goes away.
+ */
+function useAttachments(cardId) {
+  const [atts, setAtts] = useState([]);
+  const live = useRef([]);
+  live.current = atts;
+  const patch = (tid, changes) => setAtts((list) => list.map((a) => (a.tid === tid ? { ...a, ...changes } : a)));
+
+  useEffect(() => () => {
+    for (const a of live.current) {
+      URL.revokeObjectURL(a.preview);
+      if (a.id) api.del(`/api/attachments/${a.id}`).catch(() => {});
+    }
+  }, [cardId]);
+
+  const add = (files) => {
+    const room = MAX_PER_COMMENT - live.current.length;
+    if (!files.length) return;
+    if (files.length > room) toast(`Puedes adjuntar hasta ${MAX_PER_COMMENT} imágenes por comentario.`, { kind: 'warn' });
+    for (const file of files.slice(0, Math.max(0, room))) {
+      const why = rejectReason(file);
+      if (why) { toast(why, { kind: 'error' }); continue; }
+      const tid = tempId++;
+      const name = file.name || `captura-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+      setAtts((list) => [...list, { tid, name, preview: URL.createObjectURL(file), progress: 0, id: null, error: null }]);
+      (async () => {
+        try {
+          const blob = await prepareImage(file);
+          const dto = await api.upload(`/api/cards/${cardId}/attachments?name=${encodeURIComponent(name)}`, blob, (p) => patch(tid, { progress: p }));
+          if (!live.current.some((a) => a.tid === tid)) { api.del(`/api/attachments/${dto.id}`).catch(() => {}); return; }
+          patch(tid, { id: dto.id, progress: 1 });
+        } catch (e) {
+          patch(tid, { error: e.message });
+          toast(e.message, { kind: 'error' });
+        }
+      })();
+    }
+  };
+
+  const remove = (tid) => {
+    const a = live.current.find((x) => x.tid === tid);
+    if (!a) return;
+    URL.revokeObjectURL(a.preview);
+    if (a.id) api.del(`/api/attachments/${a.id}`).catch(() => {});
+    setAtts((list) => list.filter((x) => x.tid !== tid));
+  };
+
+  /** After posting: the images now belong to the comment, so just forget them. */
+  const clear = () => {
+    for (const a of live.current) URL.revokeObjectURL(a.preview);
+    live.current = [];
+    setAtts([]);
+  };
+
+  return { atts, add, remove, clear, uploading: atts.some((a) => !a.id && !a.error), ready: atts.filter((a) => a.id) };
+}
 
 const num = (n) => String(n).replace('.', ',');
 
@@ -96,7 +158,12 @@ function Composer({ cardId, people, onSent }) {
   const [active, setActive] = useState(0);
   const [mentioned, setMentioned] = useState(new Set());
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const ref = useRef();
+  const fileRef = useRef();
+  const images = useAttachments(cardId);
+  const failed = images.atts.some((a) => a.error);
+  const canSend = (text.trim() || images.ready.length > 0) && !images.uploading && !failed && !busy;
 
   const matches = useMemo(() => {
     if (query === null) return [];
@@ -123,13 +190,14 @@ function Composer({ cardId, people, onSent }) {
   };
 
   const send = async () => {
-    if (!text.trim() || busy) return;
+    if (!canSend) return;
     setBusy(true);
     const mentionIds = [...mentioned].filter((id) => text.includes(`@${people.get(id)?.name}`));
     try {
-      await api.post(`/api/cards/${cardId}/comments`, { body: text, mentionIds });
+      await api.post(`/api/cards/${cardId}/comments`, { body: text, mentionIds, attachmentIds: images.ready.map((a) => a.id) });
       setText('');
       setMentioned(new Set());
+      images.clear();
       onSent();
     } catch (e) {
       toast(e.message, { kind: 'error' });
@@ -148,9 +216,31 @@ function Composer({ cardId, people, onSent }) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
   };
 
+  const onPaste = (e) => {
+    const files = imageFiles(e.clipboardData?.files);
+    if (!files.length) return;
+    e.preventDefault();
+    images.add(files);
+  };
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  const dropProps = {
+    onDragEnter: (e) => { if (hasFiles(e)) { e.preventDefault(); setDragging(true); } },
+    onDragOver: (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); },
+    onDrop: (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDragging(false);
+      const all = [...e.dataTransfer.files];
+      const ok = imageFiles(all);
+      if (ok.length < all.length) toast('Solo se aceptan imágenes PNG, JPG, WEBP o GIF.', { kind: 'warn' });
+      images.add(ok);
+    },
+  };
+
   return (
-    <div class="composer">
-      <textarea ref={ref} id="comment-input" class="textarea" rows={3} value={text} onInput={onInput} onKeyDown={onKeyDown}
+    <div class={`composer ${dragging ? 'dragover' : ''}`} data-testid="composer" {...dropProps}>
+      <textarea ref={ref} id="comment-input" class="textarea" rows={3} value={text} onInput={onInput} onKeyDown={onKeyDown} onPaste={onPaste}
         onClick={(e) => setQuery(mentionQuery(text, e.currentTarget.selectionStart))}
         placeholder="Escribe un comentario. Usa @ para mencionar. Ctrl+Enter para enviar." maxLength={5000} />
       {matches.length > 0 && (
@@ -162,20 +252,118 @@ function Composer({ cardId, people, onSent }) {
           ))}
         </div>
       )}
+      {images.atts.length > 0 && (
+        <div class="att-list" data-testid="attachments">
+          {images.atts.map((a) => (
+            <div key={a.tid} class={`att ${a.error ? 'error' : ''}`} title={a.error || a.name} data-testid="attachment">
+              <img src={a.preview} alt={a.name} />
+              <button type="button" class="x" aria-label={`Quitar ${a.name}`} onClick={() => images.remove(a.tid)}><Icon name="close" /></button>
+              {!a.id && !a.error && <span class="bar" role="progressbar" aria-valuenow={Math.round(a.progress * 100)}><i style={{ width: `${Math.max(6, a.progress * 100)}%` }} /></span>}
+            </div>
+          ))}
+        </div>
+      )}
       <div class="composer-foot">
+        <button type="button" class="btn ghost icon-btn sm" aria-label="Adjuntar imagen" title="Adjuntar imagen" onClick={() => fileRef.current.click()}>
+          <Icon name="image" />
+        </button>
+        <input ref={fileRef} type="file" accept={ACCEPTED.join(',')} multiple hidden data-testid="image-input"
+          onChange={(e) => { images.add(imageFiles(e.currentTarget.files)); e.currentTarget.value = ''; }} />
+        <span class="composer-hint hide-sm">Pega (Ctrl+V) o arrastra imágenes · PNG, JPG, WEBP o GIF · máx. 5 MB</span>
         <span class="spacer" />
-        <button type="button" class="btn primary sm" onClick={send} disabled={!text.trim() || busy}>Comentar</button>
+        <button type="button" class="btn primary sm" onClick={send} disabled={!canSend}>
+          {images.uploading ? 'Subiendo…' : 'Comentar'}
+        </button>
       </div>
+    </div>
+  );
+}
+
+/** Thumbnails under a comment; one image shows larger, with its name and size. */
+function CommentImages({ comment, onOpen }) {
+  const list = comment.attachments ?? [];
+  if (!list.length) return null;
+  if (list.length === 1) {
+    const a = list[0];
+    return (
+      <div class="cm-images single">
+        <button type="button" class="cm-img" onClick={() => onOpen(a.id)} aria-label={`Ver ${a.name}`}>
+          <img src={a.url} alt={a.name} loading="lazy" />
+        </button>
+        <span class="cm-file">{a.name} · {formatBytes(a.size)}</span>
+      </div>
+    );
+  }
+  const shown = list.length > 4 ? list.slice(0, 3) : list;
+  const extra = list.length - shown.length;
+  return (
+    <div class="cm-images">
+      {shown.map((a, i) => (
+        <button type="button" key={a.id} class="cm-img" onClick={() => onOpen(a.id)} aria-label={`Ver ${a.name}`}>
+          <img src={a.url} alt={a.name} loading="lazy" />
+          {extra > 0 && i === shown.length - 1 && <span class="more">+{extra}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Full-screen viewer for every image in the card's comments. ← → to move, Esc to close. */
+function Lightbox({ items, startId, people, cardCode, onClose }) {
+  const [index, setIndex] = useState(Math.max(0, items.findIndex((x) => x.a.id === startId)));
+  const closeRef = useRef();
+  const item = items[index];
+  const go = (d) => setIndex((i) => (i + d + items.length) % items.length);
+  useEffect(() => {
+    const prev = document.activeElement;
+    closeRef.current?.focus();
+    // Capture phase: Escape closes only the viewer, not the card behind it.
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); onClose(); }
+      else if (e.key === 'ArrowLeft') { e.stopImmediatePropagation(); go(-1); }
+      else if (e.key === 'ArrowRight') { e.stopImmediatePropagation(); go(1); }
+    };
+    addEventListener('keydown', onKey, true);
+    return () => { removeEventListener('keydown', onKey, true); prev?.focus?.(); };
+  }, [items.length]);
+  if (!item) return null;
+  const author = people.get(item.c.userId)?.name ?? 'Usuario inactivo';
+  return (
+    <div class="lightbox" role="dialog" aria-modal="true" aria-label={`Imagen ${index + 1} de ${items.length}`} data-testid="lightbox"
+      onMouseDown={(e) => { if (e.target.classList.contains('lb-stage')) onClose(); }}>
+      <div class="lb-top">
+        <span>{cardCode} · comentario de {author} · {timeAgo(item.c.createdAt)}</span>
+        {items.length > 1 && <span data-testid="lb-count">{index + 1} / {items.length}</span>}
+        <span class="lb-keys hide-sm">{items.length > 1 ? '← →  ' : ''}Esc</span>
+        <a class="btn sm" href={item.a.url} target="_blank" rel="noopener"><Icon name="external" /><span class="hide-sm">Abrir original</span></a>
+        <a class="btn sm" href={`${item.a.url}?download=1`} download={item.a.name}><Icon name="download" /><span class="hide-sm">Descargar</span></a>
+        <button ref={closeRef} type="button" class="btn sm icon-btn" aria-label="Cerrar visor" onClick={onClose}><Icon name="close" /></button>
+      </div>
+      <div class="lb-stage">
+        {items.length > 1 && <button type="button" class="lb-nav prev" aria-label="Imagen anterior" onClick={() => go(-1)}><Icon name="left" /></button>}
+        <img src={item.a.url} alt={item.a.name} />
+        {items.length > 1 && <button type="button" class="lb-nav next" aria-label="Imagen siguiente" onClick={() => go(1)}><Icon name="right" /></button>}
+      </div>
+      {items.length > 1 && (
+        <div class="lb-thumbs">
+          {items.map((x, i) => (
+            <button type="button" key={x.a.id} aria-current={i === index ? 'true' : 'false'} aria-label={`Ver ${x.a.name}`} onClick={() => setIndex(i)}>
+              <img src={x.a.url} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 function CommentBody({ comment, people }) {
   const names = comment.mentionIds.map((id) => people.get(id)?.name);
+  if (!comment.body) return null;
   return <div class="cm-body">{splitMentions(comment.body, names).map((p, i) => (p.mention ? <span key={i} class="mention">{p.text}</span> : p.text))}</div>;
 }
 
-function Comment({ c, people, canEdit, isOwner, onChanged }) {
+function Comment({ c, people, canEdit, isOwner, onChanged, onOpenImage }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(c.body);
   const [confirm, setConfirm] = useState(false);
@@ -197,10 +385,11 @@ function Comment({ c, people, canEdit, isOwner, onChanged }) {
             <textarea class="textarea" rows={3} value={text} onInput={(e) => setText(e.currentTarget.value)} maxLength={5000} />
             <div class="composer-foot"><span class="spacer" />
               <button type="button" class="btn sm ghost" onClick={() => { setEditing(false); setText(c.body); }}>Cancelar</button>
-              <button type="button" class="btn sm primary" onClick={save} disabled={!text.trim()}>Guardar</button>
+              <button type="button" class="btn sm primary" onClick={save} disabled={!text.trim() && !c.attachments?.length}>Guardar</button>
             </div>
           </div>
         ) : <CommentBody comment={c} people={people} />}
+        <CommentImages comment={c} onOpen={onOpenImage} />
         {canEdit && !editing && (mine || isOwner) && (
           <div class="cm-actions">
             {mine && <button type="button" class="link-btn" onClick={() => setEditing(true)}>Editar</button>}
@@ -213,7 +402,9 @@ function Comment({ c, people, canEdit, isOwner, onChanged }) {
   );
 }
 
-function Timeline({ detail, state, people, canEdit, onChanged }) {
+function Timeline({ detail, state, people, canEdit, onChanged, cardCode }) {
+  const [viewing, setViewing] = useState(null);
+  const images = useMemo(() => detail.comments.flatMap((c) => (c.attachments ?? []).map((a) => ({ a, c }))), [detail.comments]);
   const ctx = useMemo(() => ({
     people, columns: new Map(state.columns.map((c) => [c.id, c])), types: new Map(state.types.map((t) => [t.id, t])),
   }), [people, state.columns, state.types]);
@@ -224,7 +415,7 @@ function Timeline({ detail, state, people, canEdit, onChanged }) {
   return (
     <div class="timeline" data-testid="timeline">
       {entries.map((e) => (e.kind === 'comment'
-        ? <Comment key={e.key} c={e.c} people={people} canEdit={canEdit} isOwner={state.myRole === 'owner'} onChanged={onChanged} />
+        ? <Comment key={e.key} c={e.c} people={people} canEdit={canEdit} isOwner={state.myRole === 'owner'} onChanged={onChanged} onOpenImage={setViewing} />
         : (
           <div key={e.key} class="ev" data-testid="history-item">
             <span class="ev-dot" />
@@ -232,6 +423,9 @@ function Timeline({ detail, state, people, canEdit, onChanged }) {
             <span class="muted"> · {timeAgo(e.h.at)}</span>
           </div>
         )))}
+      {viewing !== null && images.some((x) => x.a.id === viewing) && (
+        <Lightbox items={images} startId={viewing} people={people} cardCode={cardCode} onClose={() => setViewing(null)} />
+      )}
     </div>
   );
 }
@@ -398,7 +592,7 @@ export function CardDrawer({ state, cardId, newInColumn, canEdit, detailTick, to
               {!isNew && detail && (
                 <section class="field">
                   <span>Actividad y comentarios</span>
-                  <Timeline detail={detail} state={state} people={people} canEdit={canEdit} onChanged={loadDetail} />
+                  <Timeline detail={detail} state={state} people={people} canEdit={canEdit} onChanged={loadDetail} cardCode={live?.code} />
                   {canEdit && <Composer cardId={cardId} people={people} onSent={loadDetail} />}
                 </section>
               )}

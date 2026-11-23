@@ -5,6 +5,12 @@ import {
 } from './auth.js';
 import { badRequest, unauthorized, forbidden, notFound, conflict } from './errors.js';
 import { DEFAULT_PRIORITY_PCT, cardTiming, dateInZone, isWorkDay, workDaysBetween } from '../shared/sla.js';
+import { sniffImage, MAX_IMAGE_BYTES } from './files.js';
+
+export const MAX_IMAGES_PER_COMMENT = 6;
+/** Images attached in the composer but never posted are removed after this long. */
+export const PENDING_ATTACHMENT_MS = 24 * 3_600_000;
+const SESSION_TOUCH_MS = 15_000;
 
 export const DEFAULT_COLUMNS = [
   { name: 'Backlog', countsAs: 'todo' },
@@ -62,9 +68,10 @@ const boardDto = (b) => ({
   workDays: parseJson(b.work_days, [1, 2, 3, 4, 5]),
   holidays: parseJson(b.holidays, []),
 });
-const commentDto = (c) => ({
+const attachmentDto = (a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, url: `/api/files/${a.id}` });
+const commentDto = (c, attachments = []) => ({
   id: c.id, cardId: c.card_id, userId: c.user_id, body: c.body, mentionIds: parseJson(c.mention_ids, []),
-  createdAt: c.created_at, editedAt: c.edited_at,
+  createdAt: c.created_at, editedAt: c.edited_at, attachments: attachments.map(attachmentDto),
 });
 const checklistDto = (i) => ({ id: i.id, cardId: i.card_id, text: i.text, done: !!i.done, assigneeId: i.assignee_id, position: i.position });
 const notificationDto = (n) => ({
@@ -72,7 +79,14 @@ const notificationDto = (n) => ({
   data: parseJson(n.data, {}), read: !!n.read_at, createdAt: n.created_at,
 });
 
-export function createService(db, { onEvents = () => {}, onNotifications = () => {}, timeZone = 'America/Lima' } = {}) {
+/**
+ * @param {object} opts
+ * @param {object} [opts.files] file store for uploaded images (see files.js)
+ * @param {number} [opts.idleMs] sessions end after this long without activity (0 = never)
+ */
+export function createService(db, {
+  onEvents = () => {}, onNotifications = () => {}, timeZone = 'America/Lima', files = null, idleMs = 0,
+} = {}) {
   const q = (sql) => db.prepare(sql);
 
   // ---------- events ----------
@@ -151,8 +165,8 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
 
   function createSession(userId) {
     const token = newToken();
-    q('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-      .run(hashToken(token), userId, Date.now() + SESSION_DAYS * DAY_MS);
+    q('INSERT INTO sessions (token_hash, user_id, expires_at, last_seen_at) VALUES (?, ?, ?, ?)')
+      .run(hashToken(token), userId, Date.now() + SESSION_DAYS * DAY_MS, Date.now());
     return token;
   }
 
@@ -184,17 +198,34 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     return { token: createSession(user.id), user: userFull(user) };
   }
 
-  function userFromSession(token) {
+  const sessionIdle = (lastSeen, at) => idleMs > 0 && lastSeen + idleMs < at;
+
+  function userFromSession(token, at = Date.now()) {
     if (!token) return null;
     const row = q(
-      'SELECT u.* , s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
+      'SELECT u.* , s.expires_at, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
     ).get(hashToken(token));
     if (!row) return null;
-    if (row.expires_at < Date.now() || !row.active) {
+    if (row.expires_at < at || !row.active || sessionIdle(row.last_seen_at, at)) {
       q('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
       return null;
     }
     return userFull(row);
+  }
+
+  /** Records user activity on a session (throttled; reading the board alone doesn't count). */
+  function touchSession(token, at = Date.now()) {
+    if (!token) return;
+    q('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND last_seen_at < ?')
+      .run(at, hashToken(token), at - SESSION_TOUCH_MS);
+  }
+
+  /** Deletes sessions that expired or went idle; returns them so their live connections can be closed. */
+  function expireSessions(at = Date.now()) {
+    const idleBefore = idleMs > 0 ? at - idleMs : -1;
+    const rows = q('SELECT token_hash, user_id FROM sessions WHERE expires_at < ? OR last_seen_at < ?').all(at, idleBefore);
+    if (rows.length) q('DELETE FROM sessions WHERE expires_at < ? OR last_seen_at < ?').run(at, idleBefore);
+    return rows.map((r) => ({ tokenHash: r.token_hash, userId: r.user_id }));
   }
 
   function logout(token) {
@@ -987,10 +1018,12 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
   function deleteCard(user, cardId) {
     const row = getCardRow(cardId);
     requireBoard(user, row.board_id, 'editor');
+    const keys = q('SELECT file_key FROM attachments WHERE card_id = ?').all(cardId).map((r) => r.file_key);
     mutate((pending) => {
       q('DELETE FROM cards WHERE id = ?').run(cardId);
       recordEvent(pending, row.board_id, user.id, 'card.deleted', { id: cardId }, cardId);
     });
+    removeFiles(keys);
   }
 
   // ---------- watchers ----------
@@ -1010,11 +1043,87 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     recordEvent(pending, boardId, userId, 'card.updated', { card: loadCard(cardId), changes: [] }, cardId);
   }
 
-  // ---------- comments ----------
-  function createComment(user, cardId, { body, mentionIds = [] }) {
+  // ---------- images (attached to comments) ----------
+  const requireFiles = () => {
+    if (!files) throw badRequest('Este servidor no tiene habilitada la subida de imágenes.');
+    return files;
+  };
+  const attachmentsOfComments = (ids) => {
+    const byComment = new Map(ids.map((id) => [id, []]));
+    if (!ids.length) return byComment;
+    const rows = q(`SELECT * FROM attachments WHERE comment_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).all(...ids);
+    for (const a of rows) byComment.get(a.comment_id).push(a);
+    return byComment;
+  };
+  const commentOut = (row) => commentDto(row, attachmentsOfComments([row.id]).get(row.id));
+  const removeFiles = (keys) => { for (const k of keys) files?.remove(k); };
+
+  /** Stores an uploaded image for a card; it stays pending until a comment uses it. */
+  function uploadAttachment(user, cardId, { buffer, name }) {
+    const store = requireFiles();
     const row = getCardRow(cardId);
     requireBoard(user, row.board_id, 'editor');
-    const text = cleanText(body, 'El comentario', { max: 5000 });
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw badRequest('No llegó ninguna imagen.');
+    if (buffer.length > MAX_IMAGE_BYTES) throw badRequest('La imagen pesa más de 5 MB.', 'too_large');
+    const mime = sniffImage(buffer);
+    if (!mime) throw badRequest('Solo se aceptan imágenes PNG, JPG, WEBP o GIF.', 'bad_type');
+    const pending = q('SELECT COUNT(*) n FROM attachments WHERE user_id = ? AND card_id = ? AND comment_id IS NULL').get(user.id, cardId).n;
+    if (pending >= MAX_IMAGES_PER_COMMENT * 2) throw badRequest('Tienes demasiadas imágenes sin enviar en esta tarjeta.');
+    const cleanName = (typeof name === 'string' ? name : '').replace(/[\u0000-\u001f/\\]/g, '').trim().slice(0, 120) || 'imagen';
+    const key = store.save(buffer, mime);
+    try {
+      const id = Number(q('INSERT INTO attachments (card_id, user_id, file_key, name, mime, size) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(cardId, user.id, key, cleanName, mime, buffer.length).lastInsertRowid);
+      return attachmentDto(q('SELECT * FROM attachments WHERE id = ?').get(id));
+    } catch (e) {
+      store.remove(key);
+      throw e;
+    }
+  }
+
+  /** Removes an image from the composer before posting (only its uploader). */
+  function deletePendingAttachment(user, attachmentId) {
+    const a = q('SELECT * FROM attachments WHERE id = ?').get(attachmentId);
+    if (!a || a.user_id !== user.id || a.comment_id !== null) throw notFound('No se encontró la imagen.');
+    q('DELETE FROM attachments WHERE id = ?').run(attachmentId);
+    removeFiles([a.file_key]);
+  }
+
+  /** The file behind an image, for anyone who can see its board. */
+  function getAttachmentFile(user, attachmentId) {
+    const a = q('SELECT a.*, k.board_id FROM attachments a JOIN cards k ON k.id = a.card_id WHERE a.id = ?').get(attachmentId);
+    if (!a || !files) throw notFound('No se encontró la imagen.');
+    try { requireBoard(user, a.board_id); } catch { throw notFound('No se encontró la imagen.'); }
+    if (a.comment_id === null && a.user_id !== user.id) throw notFound('No se encontró la imagen.');
+    return { path: files.path(a.file_key), mime: a.mime, name: a.name, size: a.size };
+  }
+
+  /** Deletes never-posted images after 24 h, and files whose rows are gone (deleted cards). */
+  function cleanupAttachments(at = Date.now()) {
+    if (!files) return 0;
+    const cutoff = new Date(at - PENDING_ATTACHMENT_MS).toISOString();
+    const stale = q('SELECT id, file_key FROM attachments WHERE comment_id IS NULL AND created_at < ?').all(cutoff);
+    if (stale.length) q('DELETE FROM attachments WHERE comment_id IS NULL AND created_at < ?').run(cutoff);
+    removeFiles(stale.map((r) => r.file_key));
+    const known = new Set(q('SELECT file_key FROM attachments').all().map((r) => r.file_key));
+    const orphans = files.list().filter((f) => !known.has(f.key) && f.mtimeMs < at - 3_600_000);
+    removeFiles(orphans.map((f) => f.key));
+    return stale.length + orphans.length;
+  }
+
+  // ---------- comments ----------
+  function createComment(user, cardId, { body, mentionIds = [], attachmentIds = [] }) {
+    const row = getCardRow(cardId);
+    requireBoard(user, row.board_id, 'editor');
+    if (!Array.isArray(attachmentIds) || attachmentIds.some((id) => !Number.isInteger(id))) throw badRequest('Imágenes no válidas.');
+    const imageIds = [...new Set(attachmentIds)];
+    if (imageIds.length > MAX_IMAGES_PER_COMMENT) throw badRequest(`Puedes adjuntar hasta ${MAX_IMAGES_PER_COMMENT} imágenes por comentario.`);
+    const text = imageIds.length ? (cleanText(body ?? '', 'El comentario', { max: 5000, required: false }) ?? '') : cleanText(body, 'El comentario', { max: 5000 });
+    if (imageIds.length) {
+      const ok = q(`SELECT COUNT(*) n FROM attachments WHERE id IN (${imageIds.map(() => '?').join(',')}) AND user_id = ? AND card_id = ? AND comment_id IS NULL`)
+        .get(...imageIds, user.id, cardId).n;
+      if (ok !== imageIds.length) throw badRequest('Una de las imágenes ya no está disponible. Vuelve a adjuntarla.', 'attachment_gone');
+    }
     if (!Array.isArray(mentionIds)) throw badRequest('Menciones no válidas.');
     // Only people with access whose @Name actually appears in the text.
     const mentions = [...new Set(mentionIds)].filter((id) => {
@@ -1024,12 +1133,16 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     return mutate((pending) => {
       const id = Number(q('INSERT INTO comments (card_id, user_id, body, mention_ids, created_at) VALUES (?, ?, ?, ?, ?)')
         .run(cardId, user.id, text, JSON.stringify(mentions), now()).lastInsertRowid);
+      if (imageIds.length) {
+        q(`UPDATE attachments SET comment_id = ? WHERE id IN (${imageIds.map(() => '?').join(',')})`).run(id, ...imageIds);
+      }
       addWatcher(cardId, user.id);
-      const comment = commentDto(q('SELECT * FROM comments WHERE id = ?').get(id));
+      const comment = commentOut(q('SELECT * FROM comments WHERE id = ?').get(id));
       recordEvent(pending, row.board_id, user.id, 'comment.created', { cardId, comment }, cardId);
       touchCard(pending, row.board_id, user.id, cardId);
 
-      const excerpt = text.length > 140 ? `${text.slice(0, 140)}…` : text;
+      const images = imageIds.length === 1 ? '1 imagen' : `${imageIds.length} imágenes`;
+      const excerpt = !text ? `Adjuntó ${images}` : text.length > 140 ? `${text.slice(0, 140)}…` : text;
       const data = cardNoteData(cardId, user.id, { excerpt });
       notify(pending, mentions, { type: 'mention', boardId: row.board_id, cardId, actorId: user.id, data });
       const others = [row.requester_id, row.assignee_id, ...watchersOf(cardId)].filter((u) => !mentions.includes(u));
@@ -1048,10 +1161,13 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     const c = getComment(commentId);
     requireBoard(user, c.board_id, 'editor');
     if (c.user_id !== user.id) throw forbidden('Solo quien escribió el comentario puede editarlo.');
-    const text = cleanText(body, 'El comentario', { max: 5000 });
+    const hasImages = q('SELECT 1 FROM attachments WHERE comment_id = ?').get(commentId);
+    const text = hasImages
+      ? (cleanText(body ?? '', 'El comentario', { max: 5000, required: false }) ?? '')
+      : cleanText(body, 'El comentario', { max: 5000 });
     return mutate((pending) => {
       q('UPDATE comments SET body = ?, edited_at = ? WHERE id = ?').run(text, now(), commentId);
-      const comment = commentDto(q('SELECT * FROM comments WHERE id = ?').get(commentId));
+      const comment = commentOut(q('SELECT * FROM comments WHERE id = ?').get(commentId));
       recordEvent(pending, c.board_id, user.id, 'comment.updated', { cardId: c.card_id, comment }, c.card_id);
       return comment;
     });
@@ -1061,11 +1177,13 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     const c = getComment(commentId);
     const role = requireBoard(user, c.board_id, 'editor');
     if (c.user_id !== user.id && role !== 'owner') throw forbidden('Solo quien escribió el comentario o el dueño del tablero puede borrarlo.');
+    const keys = q('SELECT file_key FROM attachments WHERE comment_id = ?').all(commentId).map((r) => r.file_key);
     mutate((pending) => {
       q('DELETE FROM comments WHERE id = ?').run(commentId);
       recordEvent(pending, c.board_id, user.id, 'comment.deleted', { cardId: c.card_id, id: commentId }, c.card_id);
       touchCard(pending, c.board_id, user.id, c.card_id);
     });
+    removeFiles(keys);
   }
 
   // ---------- checklist ----------
@@ -1158,7 +1276,11 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
     return {
       card: loadCard(cardId),
       checklist: q('SELECT * FROM checklist_items WHERE card_id = ? ORDER BY position').all(cardId).map(checklistDto),
-      comments: q('SELECT * FROM comments WHERE card_id = ? ORDER BY id').all(cardId).map(commentDto),
+      comments: (() => {
+        const rows = q('SELECT * FROM comments WHERE card_id = ? ORDER BY id').all(cardId);
+        const images = attachmentsOfComments(rows.map((r) => r.id));
+        return rows.map((r) => commentDto(r, images.get(r.id)));
+      })(),
       watcherIds: watchersOf(cardId),
       history: historyOf(cardId),
     };
@@ -1212,7 +1334,8 @@ export function createService(db, { onEvents = () => {}, onNotifications = () =>
   }
 
   return {
-    needsSetup, setup, login, logout, userFromSession,
+    needsSetup, setup, login, logout, userFromSession, touchSession, expireSessions,
+    uploadAttachment, deletePendingAttachment, getAttachmentFile, cleanupAttachments,
     createInvitation, listInvitations, revokeInvitation, getInvitation, acceptInvitation,
     listUsers, updateUser,
     boardRole, listBoards, getBoard, createBoard, updateBoard,

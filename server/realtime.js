@@ -79,8 +79,8 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
     }
   }
 
-  function handleConnection(socket, user) {
-    const conn = { id: nextId++, socket, user, boardId: null, dragging: null, alive: true };
+  function handleConnection(socket, user, sessionHash = null) {
+    const conn = { id: nextId++, socket, user, sessionHash, boardId: null, dragging: null, alive: true };
     conns.add(conn);
     socket.on('message', (data) => handleMessage(conn, data.toString()));
     socket.on('pong', () => { conn.alive = true; });
@@ -122,6 +122,12 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
     for (const c of conns) if (c.user.id === userId) c.socket.close(code, code === 4401 ? 'deactivated' : 'refresh');
   }
 
+  /** Closes the live connections of sessions that ended (idle timeout or expiry). */
+  function disconnectSessions(hashes) {
+    const set = new Set(hashes);
+    for (const c of conns) if (c.sessionHash && set.has(c.sessionHash)) c.socket.close(4401, 'idle');
+  }
+
   const heartbeat = setInterval(() => {
     for (const c of conns) {
       if (!c.alive) { c.socket.terminate(); continue; }
@@ -137,5 +143,5 @@ export function createHub({ service, heartbeatMs = 30_000 }) {
     conns.clear();
   }
 
-  return { handleConnection, publish, notifyUsers, disconnectUser, close, size: () => conns.size };
+  return { handleConnection, publish, notifyUsers, disconnectUser, disconnectSessions, close, size: () => conns.size };
 }

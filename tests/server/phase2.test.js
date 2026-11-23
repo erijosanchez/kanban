@@ -322,7 +322,7 @@ describe('daily backup', () => {
       service: { runSlaCheck: () => { checks++; return 0; } }, db: ctx.db, timeZone: 'America/Lima',
       backup: { dir, keep: 30, hour: 3 },
     });
-    expect(s.tick(new Date('2026-11-23T07:00:00Z'))).toEqual({ alerts: 0, backup: null }); // 02:00 Lima: nada
+    expect(s.tick(new Date('2026-11-23T07:00:00Z'))).toMatchObject({ alerts: 0, backup: null }); // 02:00 Lima: nada
     expect(s.tick(new Date('2026-11-23T09:00:00Z')).backup).toContain('pista-2026-11-23.db'); // 04:00: respaldo
     expect(checks).toBe(0);
     expect(s.tick(new Date('2026-11-23T15:00:00Z')).backup).toBeNull(); // 10:00: alertas, respaldo ya hecho

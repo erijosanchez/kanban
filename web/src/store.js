@@ -2,6 +2,18 @@ import { signal } from '@preact/signals';
 
 // ---------- session ----------
 export const me = signal(undefined); // undefined = loading, null = logged out
+/** Limits the server reported for this session ({ idleMinutes }). */
+export const sessionInfo = signal({ idleMinutes: 30 });
+
+// Why the person was signed out, and where they were, so the login page can explain and return them.
+const NOTICE_KEY = 'pista-logout-notice';
+const RETURN_KEY = 'pista-return-to';
+const readSession = (k) => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const writeSession = (k, v) => { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch { /* blocked */ } };
+export const logoutNotice = signal(readSession(NOTICE_KEY));
+export function setLogoutNotice(value) { logoutNotice.value = value; writeSession(NOTICE_KEY, value); }
+export function rememberReturnTo(to) { if (to && to !== '/login') writeSession(RETURN_KEY, to); }
+export function takeReturnTo() { const to = readSession(RETURN_KEY); writeSession(RETURN_KEY, null); return to || '/'; }
 
 // ---------- routing ----------
 export const path = signal(location.pathname);

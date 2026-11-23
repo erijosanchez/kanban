@@ -77,7 +77,7 @@ function CardItem({ card, state, column, people, draggedBy, canEdit, onOpen, onM
   const slaClass = { ok: 'ok', warn: 'warn', late: 'bad' }[timing.sla];
   return (
     <div class={`card ${draggedBy ? 'remote-drag' : ''} ${canEdit ? '' : 'readonly'} ${card.blocked ? 'blocked' : ''}`}
-      data-id={card.id} data-card-id={card.id} role="button" tabIndex={0} aria-label={`${card.code} ${card.title}`}
+      style={type ? { '--type': type.color } : undefined} data-id={card.id} data-card-id={card.id} role="button" tabIndex={0} aria-label={`${card.code} ${card.title}`}
       onClick={() => onOpen(card.id)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(card.id); }}>
       {draggedBy && <span class="moving-by">{draggedBy.initials} moviendo</span>}
       <div class="card-top">
@@ -122,7 +122,7 @@ function CardItem({ card, state, column, people, draggedBy, canEdit, onOpen, onM
   );
 }
 
-function Column({ column, total, canEdit, onDrop, onDragState, onAdd, children }) {
+function Column({ column, lane, total, canEdit, onDrop, onDragState, onAdd, children }) {
   const listRef = useRef();
   const dropRef = useRef(onDrop);
   const dragRef = useRef(onDragState);
@@ -165,8 +165,9 @@ function Column({ column, total, canEdit, onDrop, onDragState, onAdd, children }
 
   const status = wipStatus(total, column.wipLimit);
   return (
-    <section class={`col ${status === 'over' ? 'over' : ''}`} aria-label={column.name} data-column={column.name}>
+    <section class={`col ${status ?? ''}`} aria-label={column.name} data-column={column.name}>
       <header class="col-head">
+        <span class="lane" aria-hidden="true">{String(lane).padStart(2, '0')}</span>
         <h2>{column.name}</h2>
         <span class={`wip ${status ?? ''}`} title={column.wipLimit ? `Límite WIP: ${column.wipLimit}` : 'Sin límite'}>
           {column.wipLimit ? `${total} / ${column.wipLimit}` : total}
@@ -530,11 +531,11 @@ export function Board({ id }) {
       </nav>
 
       <div class="columns" ref={columnsRef} onScroll={onColumnsScroll}>
-        {state.columns.map((col) => {
+        {state.columns.map((col, i) => {
           const all = cardsInColumn(state, col.id);
           const visible = predicate ? all.filter(predicate) : all;
           return (
-            <Column key={col.id} column={col} total={all.length} canEdit={canEdit}
+            <Column key={col.id} column={col} lane={i + 1} total={all.length} canEdit={canEdit}
               onDrop={onDrop} onDragState={onDragState}
               onAdd={(columnId) => setOpenCard({ newInColumn: columnId })}>
               {visible.map((c) => (

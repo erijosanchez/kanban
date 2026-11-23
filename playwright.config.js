@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PORT = 3999;
-const DB = join(tmpdir(), `pista-e2e-${Date.now()}.db`);
+const RUN = `pista-e2e-${Date.now()}`;
+const DB = join(tmpdir(), `${RUN}.db`);
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -25,6 +26,8 @@ export default defineConfig({
     command: 'node server/index.js',
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
-    env: { PORT: String(PORT), DB_PATH: DB, NODE_ENV: 'test', COOKIE_SECURE: 'false', LOG_LEVEL: 'warn', LOGIN_MAX_ATTEMPTS: '1000' },
+    env: { PORT: String(PORT), DB_PATH: DB, NODE_ENV: 'test', COOKIE_SECURE: 'false', LOG_LEVEL: 'warn', LOGIN_MAX_ATTEMPTS: '1000',
+      UPLOADS_DIR: join(tmpdir(), `${RUN}-uploads`), BACKUP_DIR: 'off',
+    },
   },
 });

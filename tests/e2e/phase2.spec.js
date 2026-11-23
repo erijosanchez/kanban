@@ -7,6 +7,8 @@ async function twoPeople(browser, playwright) {
   const api = await adminApi(playwright);
   const board = await (await api.post('/api/boards', { data: { name: `Fase 2 ${uid()}`, prefix: `F${uid().slice(-4)}` } })).json();
   await api.put(`/api/boards/${board.board.id}/members/${carla.id}`, { data: { role: 'editor' } });
+  // Start with an empty bell: earlier tests may have left notifications for the admin.
+  await api.post('/api/notifications/read', { data: { all: true } });
   const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const ctxB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const erick = await ctxA.newPage();

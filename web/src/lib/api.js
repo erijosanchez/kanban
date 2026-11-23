@@ -30,7 +30,28 @@ async function request(method, url, body) {
   return data;
 }
 
+/** Sends a file as the raw body (images), reporting progress from 0 to 1. */
+function upload(url, blob, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('content-type', blob.type || 'application/octet-stream');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onerror = () => reject(new ApiError(0, 'Sin conexión con el servidor. Revisa tu internet e intenta de nuevo.', 'network'));
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* empty */ }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      if (xhr.status === 401) onUnauthorized();
+      reject(new ApiError(xhr.status, data?.error || 'No se pudo subir la imagen.', data?.code));
+    };
+    xhr.send(blob);
+  });
+}
+
 export const api = {
+  upload,
   get: (url) => request('GET', url),
   post: (url, body = {}) => request('POST', url, body),
   patch: (url, body = {}) => request('PATCH', url, body),

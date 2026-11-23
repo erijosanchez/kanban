@@ -30,6 +30,11 @@ const paths = {
   filter: <path d="M4 5h16l-6 8v6l-4-2v-4z" />,
   checkbox: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 12.5l3 3 5-6" /></>,
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
+  image: <><rect x="3" y="5" width="18" height="14" rx="1.5" /><circle cx="9" cy="10" r="1.8" /><path d="M21 16l-5-5-8 8" /></>,
+  left: <path d="M15 6l-6 6 6 6" />,
+  right: <path d="M9 6l6 6-6 6" />,
+  download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  external: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" /></>,
 };
 
 export function Icon({ name, size, ...rest }) {
