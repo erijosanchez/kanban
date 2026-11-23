@@ -13,3 +13,8 @@ rclone.conf
 # Superdesign: generated repo analysis and page snapshots (design-system.md is kept)
 .superdesign/init/
 .superdesign/*.html
+
+# Reglas internas para el asistente: solo locales, el repositorio es público
+CLAUDE.md
+CLAUDE.local.md
+.claude/
