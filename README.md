@@ -93,6 +93,14 @@ git pull && DOMAIN=pista.tudominio.com docker compose up -d --build
 
 **Respaldos:** cada día, a partir de `BACKUP_HOUR`, se guarda una copia en `./backups/pista-AAAA-MM-DD.db` y se conservan las últimas `BACKUP_KEEP`. Las imágenes nuevas se copian cada 15 minutos a `./backups/uploads/` (nunca cambian, así que basta con copiar las nuevas). Para restaurar, detén la app, copia el respaldo como `pista.db` dentro del volumen `pista-data` y la carpeta `backups/uploads` como `uploads`.
 
+### Despliegue automático (GitHub Actions)
+
+Cada `push` a `main` corre las pruebas y, si pasan, despliega solo (`.github/workflows/deploy.yml`): entra al VPS por SSH como el usuario `deploy`, deja `/opt/pista` en ese commit y ejecuta `scripts/deploy.sh`, que reconstruye los contenedores y espera a que `/api/health` responda. Los pull requests solo corren las pruebas. También se puede lanzar a mano desde la pestaña **Actions → Run workflow**.
+
+Requisitos (ya configurados una vez):
+- En el VPS: usuario `deploy` en el grupo `docker`, el repositorio clonado en `/opt/pista` y un archivo `/opt/pista/.env` con `DOMAIN=pista.tudominio.com`.
+- En GitHub (Settings → Secrets → Actions): `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` (llave privada del usuario `deploy`) y `VPS_KNOWN_HOSTS` (salida de `ssh-keyscan <ip>`).
+
 ### Copia fuera del VPS (recomendado)
 
 1. En tu PC, instala [rclone](https://rclone.org) y crea dos remotos con `rclone config`: uno de almacenamiento (Backblaze B2, S3, Google Drive…) y encima uno de tipo `crypt` llamado **`pista-cifrado`**. Así los respaldos viajan cifrados.
