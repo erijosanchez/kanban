@@ -99,7 +99,10 @@ Cada `push` a `main` corre las pruebas y, si pasan, despliega solo (`.github/wor
 
 Requisitos (ya configurados una vez):
 - En el VPS: usuario `deploy` en el grupo `docker`, el repositorio clonado en `/opt/pista` y un archivo `/opt/pista/.env` con `DOMAIN=pista.tudominio.com`.
-- En GitHub (Settings → Secrets → Actions): `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` (llave privada del usuario `deploy`) y `VPS_KNOWN_HOSTS` (salida de `ssh-keyscan <ip>`).
+- La llave de `deploy` está limitada en su `authorized_keys` a `restrict,command="/usr/local/bin/pista-deploy"`: ese script (fuera del repositorio) solo acepta el SHA de un commit que esté en `origin/main`, deja `/opt/pista` en ese commit y ejecuta `scripts/deploy.sh`. No abre una terminal.
+- En GitHub, en el entorno `production` (Settings → Environments), que solo acepta despliegues desde `main`: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` (llave privada del usuario `deploy`) y `VPS_KNOWN_HOSTS` (salida de `ssh-keyscan <ip>`).
+
+Seguridad (la repo es pública): los PR de forks corren las pruebas sin secretos y nunca despliegan; los de cualquier persona externa necesitan aprobación; las acciones están fijadas por SHA y el token es de solo lectura. En el VPS, SSH solo acepta llaves (root sin contraseña) y el firewall deja pasar solo 22, 80 y 443.
 
 ### Copia fuera del VPS (recomendado)
 

@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Minimal token: the workflow only needs to read the code.
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -14,8 +18,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Pinned by commit SHA (tag in the comment) so a moved tag can't change what runs.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           cache: npm
@@ -29,13 +36,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      # Secrets go through env vars, never interpolated into the script text.
       - name: Configurar SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
-          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Desplegar en el VPS
-        run: |
-          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} \
-            "cd /opt/pista && git fetch --quiet origin main && git reset --hard ${{ github.sha }} && bash scripts/deploy.sh"
+        env:
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        # The deploy key is locked on the VPS to /usr/local/bin/pista-deploy: it only accepts
+        # a commit SHA that is on origin/main, updates /opt/pista to it and runs scripts/deploy.sh.
+        run: ssh "$VPS_USER@$VPS_HOST" "$GITHUB_SHA"
